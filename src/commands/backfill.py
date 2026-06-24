@@ -150,7 +150,7 @@ def backfill(
     for ds in target_dates:
         try:
             logger.info(f"[Backfill] {ds} 처리 중...")
-            routine_service.execute(date_str=ds)
+            routine_service.execute(date_str=ds, force=force)
             success_count += 1
         except Exception as e:
             logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}")

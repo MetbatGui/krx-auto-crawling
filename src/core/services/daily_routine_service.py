@@ -36,7 +36,7 @@ class DailyRoutineService:
         self.ranking_port = ranking_port
         self.watchlist_port = watchlist_port
 
-    def execute(self, date_str: Optional[str] = None, force_fetch: bool = False):
+    def execute(self, date_str: Optional[str] = None, force: bool = False):
         """전체 일일 루틴을 실행합니다.
 
         다음 단계를 순차적으로 실행합니다:
@@ -48,17 +48,17 @@ class DailyRoutineService:
 
         Args:
             date_str (Optional[str]): 실행할 날짜 문자열 (YYYYMMDD). None일 경우 오늘 날짜를 사용합니다.
-            force_fetch (bool): True일 경우 force_fetch 모드로 수집을 시작합니다.
+            force (bool): True일 경우 기존 파일 존재 여부와 관계없이 강제 실행 및 덮어쓰기를 수행합니다.
         """
         import datetime
         if date_str is None:
             date_str = datetime.date.today().strftime('%Y%m%d')
 
-        logger.info(f"[DailyRoutineService] 루틴 시작 (Date: {date_str})")
+        logger.info(f"[DailyRoutineService] 루틴 시작 (Date: {date_str}, Force: {force})")
 
         # Step 0: 데이터 확보
-        if force_fetch:
-            logger.info("[DailyRoutineService] 강제 수집 모드. KRX 수집을 시작합니다.")
+        if force:
+            logger.info("[DailyRoutineService] 강제 수집/업데이트 모드. KRX 수집을 시작합니다.")
         else:
             logger.info("[DailyRoutineService] KRX 웹 수집을 시작합니다.")
         
@@ -75,7 +75,7 @@ class DailyRoutineService:
 
         logger.info("[DailyRoutineService] [Step 2] 마스터 리포트 업데이트")
         # Master Report Update
-        top_stocks_map = self.master_port.update_reports(data_list)
+        top_stocks_map = self.master_port.update_reports(data_list, force=force)
 
         logger.info("[DailyRoutineService] [Step 3] 누적 상위종목 watchlist 저장")
         if top_stocks_map:

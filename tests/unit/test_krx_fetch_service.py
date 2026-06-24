@@ -57,7 +57,7 @@ def test_parse_and_filter_data_extracts_top_30():
     data = {
         '종목코드': [f'{i}' for i in range(30)],
         '종목명': [f'Stock{i}' for i in range(30)],
-        '순매수_거래대금': [i * 100 * 1_000_000 for i in range(30)] # 0, 100M, ..., 2900M
+        '순매수_거래대금': [i * 100 for i in range(30)] # 0, 100, ..., 2900 (이미 백만 단위)
     }
     df = pd.DataFrame(data)
     

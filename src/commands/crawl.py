@@ -26,16 +26,18 @@ from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdap
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
     drive: bool = typer.Option(False, "--drive", "-d", help="Google Drive에도 저장할지 여부"),
+    force: bool = typer.Option(False, "--force", "-f", help="이미 생성된 피벗 시트가 있더라도 강제로 덮어쓰기"),
     dry_run: bool = typer.Option(False, "--dry-run", help="실제 저장을 수행하지 않는 모의 실행 여부")
 ):
     """일일 크롤링 루틴을 실행합니다.
-
+ 
     KRX 데이터를 수집하고, 일별 리포트, 마스터 리포트, 순위 리포트 등을 생성하여 저장합니다.
     기본적으로 로컬에 저장하며, `--drive` 옵션 사용 시 Google Drive에도 저장합니다.
-
+ 
     Args:
         date (str): 대상 날짜 (YYYYMMDD). 기본값은 오늘 날짜.
         drive (bool): Google Drive 저장 여부.
+        force (bool): 강제 덮어쓰기 여부.
         dry_run (bool): 모의 실행 여부.
     """
     # 1. 환경 변수 로드
@@ -151,10 +153,10 @@ def crawl(
 
     # 7. 메인 루틴 실행
     try:
-        routine_service.execute(date_str=target_date, force_fetch=False)
+        routine_service.execute(date_str=target_date, force=force)
     except Exception as e:
         logger.error(f"[CLI] [Critical] Critical Error during execution: {e}")
         raise typer.Exit(code=1)
-
+ 
 if __name__ == "__main__":
     typer.run(crawl)

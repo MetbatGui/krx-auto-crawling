@@ -145,8 +145,8 @@ class KrxFetchService:
             # 콤마 제거 및 float 변환
             df[sort_col] = df[sort_col].astype(str).str.replace(',', '').astype(float)
             
-            # 백만 단위 변환 (반올림 후 정수형)
-            df[sort_col] = (df[sort_col] / 1_000_000).round(0).astype(int)
+            # 정수형 변환 (이미 백만 단위이므로 반올림 후 변환)
+            df[sort_col] = df[sort_col].round(0).astype(int)
         except Exception as e:
             logger.warning(f"[Service:KrxFetch] [Warn] 숫자 변환 중 오류 ({sort_col}): {e}")
 

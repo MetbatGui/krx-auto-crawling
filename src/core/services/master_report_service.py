@@ -54,11 +54,12 @@ class MasterReportService:
             'KOSDAQ_institutions': '코스닥기관순매수도',
         }
         
-    def update_reports(self, data_list: List[KrxData]) -> Dict[str, List[str]]:
+    def update_reports(self, data_list: List[KrxData], force: bool = False) -> Dict[str, List[str]]:
         """마스터 리포트 전체 업데이트 워크플로우를 실행합니다.
         
         Args:
             data_list (List[KrxData]): 업데이트할 KRX 데이터 리스트.
+            force (bool): True일 경우 기존 피벗 시트 존재 여부와 관계없이 덮어씁니다.
             
         Returns:
             Dict[str, List[str]]: 각 리포트의 Top 20 종목 딕셔너리.
@@ -74,7 +75,7 @@ class MasterReportService:
             
             try:
                 report_date = datetime.datetime.strptime(item.date_str, '%Y%m%d').date()
-                top_stocks = self._update_single_report(item.key, item.data, report_date)
+                top_stocks = self._update_single_report(item.key, item.data, report_date, force=force)
                 
                 if top_stocks:
                     top_stocks_map[item.key] = top_stocks
@@ -87,7 +88,8 @@ class MasterReportService:
         self,
         report_key: str,
         daily_data: pd.DataFrame,
-        report_date: datetime.date
+        report_date: datetime.date,
+        force: bool = False
     ) -> List[str]:
         """단일 리포트를 업데이트하고 Top 20 종목을 반환합니다.
         
@@ -95,6 +97,7 @@ class MasterReportService:
             report_key (str): 리포트 키.
             daily_data (pd.DataFrame): 일별 데이터.
             report_date (datetime.date): 리포트 날짜.
+            force (bool): 강제 업데이트 여부.
             
         Returns:
             List[str]: Top 20 종목 리스트.
@@ -127,9 +130,11 @@ class MasterReportService:
         print(f"    -> [Service:MasterReport] {file_name} 업데이트 시작... (경로: {subdir})")
         
         # 1. 이미 존재하는 피벗 시트 확인 (최적화)
-        existing_top_stocks = self._check_existing_pivot(file_path, pivot_sheet_name)
-        if existing_top_stocks is not None:
-            return existing_top_stocks
+        # force=True인 경우 기존 피벗 시트 확인을 건너뛰고 덮어씁니다.
+        if not force:
+            existing_top_stocks = self._check_existing_pivot(file_path, pivot_sheet_name)
+            if existing_top_stocks is not None:
+                return existing_top_stocks
         
         # 2. 데이터 업데이트 및 피벗 생성
         return self._process_update(
@@ -137,7 +142,8 @@ class MasterReportService:
             sheet_name, 
             pivot_sheet_name, 
             daily_data, 
-            date_int
+            date_int,
+            force=force
         )
 
     def _check_existing_pivot(self, file_path: str, pivot_sheet_name: str) -> Optional[List[str]]:
@@ -178,7 +184,8 @@ class MasterReportService:
         sheet_name: str,
         pivot_sheet_name: str,
         daily_data: pd.DataFrame,
-        date_int: int
+        date_int: int,
+        force: bool = False
     ) -> List[str]:
         """실제 데이터 업데이트 및 피벗 생성 로직을 수행합니다.
         
@@ -188,6 +195,7 @@ class MasterReportService:
             pivot_sheet_name (str): 피벗 시트 이름.
             daily_data (pd.DataFrame): 일별 데이터.
             date_int (int): 날짜 정수.
+            force (bool): 강제 업데이트 여부.
             
         Returns:
             List[str]: Top 20 종목 리스트.
@@ -197,8 +205,12 @@ class MasterReportService:
         sheet_exists = not existing_data.empty or self.source_storage.path_exists(file_path)
         
         if self.data_service.check_duplicate_date(existing_data, date_int):
-            new_data = pd.DataFrame(columns=self.data_service.excel_columns)
-            print(f"    -> [Service:MasterReport] 데이터 추가 건너뜀 (피벗은 생성)")
+            if force:
+                print(f"    -> [Service:MasterReport] 기존의 {date_int} 데이터를 제거하고 새로 업데이트합니다.")
+                existing_data = existing_data[existing_data['일자'] != str(date_int)]
+            else:
+                new_data = pd.DataFrame(columns=self.data_service.excel_columns)
+                print(f"    -> [Service:MasterReport] 데이터 추가 건너뜀 (피벗은 생성)")
         
         merged_data = self.data_service.merge_data(existing_data, new_data)
         pivot_data = self.data_service.calculate_pivot(merged_data, date_int)

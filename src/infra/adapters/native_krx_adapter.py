@@ -151,12 +151,8 @@ class NativeKrxAdapter(KrxDataPort):
                 otp_code = otp_response.text.strip()
 
                 if len(otp_code) < 10 or 'LOGOUT' in otp_code:
-                     if attempt < max_retries:
-                         logger.warning("[NativeKrx] OTP 세션 만료(LOGOUT). 재로그인 후 즉시 재시도...")
-                         self.is_logged_in = False
-                         continue
-                     else:
-                        raise ConnectionError(f"OTP 발급 실패: {otp_code[:50]}...")
+                    self.is_logged_in = False
+                    raise ConnectionError(f"OTP 발급 실패(세션 만료): {otp_code[:50]}...")
 
                 # 파일 다운로드
                 download_response = self.session.post(

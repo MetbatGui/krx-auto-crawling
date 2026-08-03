@@ -56,6 +56,9 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
         _LOGIN_JSP  = f"{self.BASE_URL}/contents/MDC/COMS/client/view/login.jsp?site=mdc"
         _LOGIN_URL  = f"{self.BASE_URL}/contents/MDC/COMS/client/MDCCOMS001D1.cmd"
         
+        if not self.username or not self.password:
+            raise RuntimeError("KRX_USERNAME, KRX_PASSWORD 환경변수가 설정되지 않아 로그인할 수 없습니다.")
+
         try:
             # 1 & 2. 초기 세션 발급
             self.session.get(_LOGIN_PAGE, timeout=15)
@@ -143,48 +146,58 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
         """KrxDataPort 구현: 직접 세션을 사용하여 데이터(Excel Bytes)를 가져옵니다."""
         target_date = date_str or datetime.date.today().strftime('%Y%m%d')
         print(f"  [NativeKrx] {target_date} {market.value} {investor.value} 다운로드 시작")
-        
-        max_retries = 1
+
+        max_retries = 3
+        backoff_base_seconds = 2
+        last_error: Exception | None = None
+
         for attempt in range(max_retries + 1):
             try:
                 if not self.is_logged_in:
                     self._login()
-                
+
                 # OTP 발급
                 otp_params = self._create_otp_params(market, investor, target_date)
                 otp_response = self.session.post(self.otp_url, data=otp_params, timeout=15)
+                otp_response.raise_for_status()
                 otp_code = otp_response.text.strip()
-                
+
                 if len(otp_code) < 10 or 'LOGOUT' in otp_code:
                      if attempt < max_retries:
-                         print(f"  [NativeKrx] OTP 세션 만료(LOGOUT). 재로그인 시도...")
+                         print("  [NativeKrx] OTP 세션 만료(LOGOUT). 재로그인 후 즉시 재시도...")
                          self.is_logged_in = False
                          continue
                      else:
                         raise ConnectionError(f"OTP 발급 실패: {otp_code[:50]}...")
-                
+
                 # 파일 다운로드
                 download_response = self.session.post(
                     self.download_url,
                     data={'code': otp_code},
                     timeout=30
                 )
-                
+                download_response.raise_for_status()
+
                 file_bytes = download_response.content
                 if len(file_bytes) == 0:
                     print(f"  [NativeKrx] 경고: 0 바이트 파일 다운로드됨")
                 else:
                     print(f"  [NativeKrx] 다운로드 성공 ({len(file_bytes)} bytes)")
-                
+
                 return file_bytes
-                
+
             except Exception as e:
+                last_error = e
                 print(f"  [NativeKrx] 다운로드 에러: {e}")
                 if attempt < max_retries:
-                     print("  [NativeKrx] 재시도...")
-                     self.is_logged_in = False
-                     continue
-                raise
+                    wait_seconds = backoff_base_seconds * (2 ** attempt)
+                    print(f"  [NativeKrx] {wait_seconds}초 대기 후 재시도... ({attempt + 1}/{max_retries})")
+                    self.is_logged_in = False
+                    time.sleep(wait_seconds)
+                    continue
+                raise last_error
+
+        raise RuntimeError("다운로드 재시도 루프가 비정상적으로 종료되었습니다.")
 
     # =========================================================================
     # 과거 가격 (신고가 지표) 조회 영역 (PriceDataPort)

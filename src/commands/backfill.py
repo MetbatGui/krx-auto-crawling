@@ -29,6 +29,7 @@ def backfill(
     end: str = typer.Option(None, "--end", "-e", help="종료 날짜 (YYYYMMDD, 기본값: 오늘)"),
     drive: bool = typer.Option(False, "--drive", "-d", help="Google Drive 연동 여부"),
     force: bool = typer.Option(False, "--force", "-f", help="기존 파일 존재 여부와 관계없이 강제 실행"),
+    use_raw: bool = typer.Option(False, "--use-raw", help="이미 존재하는 로컬/원격 raw 파일을 캐시로 활용하여 웹 수집 건너뛰기"),
     dry_run: bool = typer.Option(False, "--dry-run", help="실제 저장을 수행하지 않는 모의 백필 실행 여부")
 ):
     """누락된 날짜의 데이터를 자동으로 수집하고 리포트를 생성합니다.
@@ -115,7 +116,11 @@ def backfill(
         pivot_sheet_adapter=master_pivot_sheet_adapter
     )
 
-    fetch_service = KrxFetchService(krx_port=unified_krx_adapter)
+    fetch_service = KrxFetchService(
+        krx_port=unified_krx_adapter,
+        storage_port=source_storage,
+        use_raw=use_raw
+    )
     master_data_service = MasterDataService()
     master_service = MasterReportService(
         source_storage=source_storage, 

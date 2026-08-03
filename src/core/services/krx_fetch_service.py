@@ -58,9 +58,10 @@ class KrxFetchService:
                 market_kr = "코스피" if market == Market.KOSPI else "코스닥"
                 investor_kr = "외국인" if investor == Investor.FOREIGNER else "기관"
                 
-                # Raw 파일 경로: output/raw/{date}{market}{investor}순매수.xlsx
-                # (Adapter가 output/ 을 prefix로 붙이므로 여기서는 raw/ 로 시작)
-                raw_file_key = f"raw/{date_str}{market_kr}{investor_kr}순매수.xlsx"
+                # Raw 파일 경로: {Year}년/{Month}월/{Investor_kr}/{date}{market}{investor}순매수.xlsx
+                year = date_str[:4]
+                month = date_str[4:6]
+                raw_file_key = f"{year}년/{month}월/{investor_kr}/{date_str}{market_kr}{investor_kr}순매수.xlsx"
                 
                 raw_bytes = None
                 
@@ -78,7 +79,7 @@ class KrxFetchService:
                     
                     # 1.5. Raw 파일 저장 (Cache)
                     # 수집한 원본 데이터(Byte)를 그대로 저장하여 캐싱
-                    if self.use_raw and self.storage_port and raw_bytes:
+                    if self.storage_port and raw_bytes:
                         logger.info(f"[Service:KrxFetch] [Save] 원본 Raw 파일 저장: {raw_file_key}")
                         self.storage_port.put_file(raw_file_key, raw_bytes)
                 

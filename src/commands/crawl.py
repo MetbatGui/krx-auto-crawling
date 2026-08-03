@@ -27,6 +27,7 @@ def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
     drive: bool = typer.Option(False, "--drive", "-d", help="Google Drive에도 저장할지 여부"),
     force: bool = typer.Option(False, "--force", "-f", help="이미 생성된 피벗 시트가 있더라도 강제로 덮어쓰기"),
+    use_raw: bool = typer.Option(False, "--use-raw", help="이미 존재하는 로컬/원격 raw 파일을 캐시로 활용하여 웹 수집 건너뛰기"),
     dry_run: bool = typer.Option(False, "--dry-run", help="실제 저장을 수행하지 않는 모의 실행 여부")
 ):
     """일일 크롤링 루틴을 실행합니다.
@@ -38,6 +39,7 @@ def crawl(
         date (str): 대상 날짜 (YYYYMMDD). 기본값은 오늘 날짜.
         drive (bool): Google Drive 저장 여부.
         force (bool): 강제 덮어쓰기 여부.
+        use_raw (bool): 기존 raw 파일 캐시 활용 여부.
         dry_run (bool): 모의 실행 여부.
     """
     # 1. 환경 변수 로드
@@ -121,7 +123,9 @@ def crawl(
     # 6. 서비스(Services) 인스턴스 생성 및 의존성 주입
     # (Core Layer)
     fetch_service = KrxFetchService(
-        krx_port=unified_krx_adapter
+        krx_port=unified_krx_adapter,
+        storage_port=source_storage,
+        use_raw=use_raw
     )
     master_data_service = MasterDataService()
     master_service = MasterReportService(

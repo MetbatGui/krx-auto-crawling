@@ -33,6 +33,14 @@ build-backend = "setuptools.build_meta"
 # src 디렉터리 하위의 모든 패키지를 자동으로 찾도록 설정
 where = ["src"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: 여러 내부 컴포넌트를 실제로 조립해 검증 (외부 경계는 fake로 대체)",
+    "live: 실제 외부 서비스(KRX 등)에 네트워크로 접속 - 기본 실행에서 제외됨",
+]
+addopts = '-m "not live"'
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.1",

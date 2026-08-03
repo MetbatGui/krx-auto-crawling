@@ -55,3 +55,13 @@ auth:
 # Example: just backfill -s 20260501 -d
 backfill +args:
     uv run netbuy backfill {{args}}
+
+# Run tests. live 마커(실제 KRX 서버 접속)는 기본 제외됨.
+# Usage: just test [unit|integration|e2e]
+# Example: just test unit
+test target="":
+    uv run pytest tests/{{target}}
+
+# 실제 KRX 서버에 접속하는 live 테스트만 실행 (.env에 KRX_USERNAME/PASSWORD 필요)
+test-live:
+    uv run pytest tests/integration -m live

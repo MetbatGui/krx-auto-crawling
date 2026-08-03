@@ -25,7 +25,7 @@ KRX(한국거래소)의 일별 거래 데이터를 자동으로 수집하고, �
 *   **Package Manager**: `uv` (가상환경 빌드 및 패키지 관리용)
 *   **핵심 라이브러리**:
     *   `pandas`: 데이터프레임 처리 및 가공
-    *   `playwright`: 웹 크롤링 및 네트워크 모니터링 기반 로그인 자동화
+    *   `requests`: KRX/네이버 API 세션 기반 크롤링
     *   `openpyxl`, `xlsxwriter`: 엑셀 시트 스타일링 및 수식 적용
     *   `google-api-python-client`: 구글 드라이브 API 연동
 *   **아키텍처**: **헥사고날 아키텍처 (Hexagonal Architecture)** 적용
@@ -79,9 +79,6 @@ krx-auto-crawling/
 ```bash
 # 가상환경 생성 및 의존성 다운로드/동기화
 uv sync
-
-# Playwright용 브라우저 드라이버 설치
-uv run playwright install chromium
 ```
 
 ### 3. 환경 변수 설정 (`.env`)

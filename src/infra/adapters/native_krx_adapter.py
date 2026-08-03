@@ -181,10 +181,9 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
 
                 file_bytes = download_response.content
                 if len(file_bytes) == 0:
-                    logger.warning("[NativeKrx] 경고: 0 바이트 파일 다운로드됨")
-                else:
-                    logger.info(f"[NativeKrx] 다운로드 성공 ({len(file_bytes)} bytes)")
+                    raise ConnectionError("0 바이트 파일 다운로드됨")
 
+                logger.info(f"[NativeKrx] 다운로드 성공 ({len(file_bytes)} bytes)")
                 return file_bytes
 
             except Exception as e:

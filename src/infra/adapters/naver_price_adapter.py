@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional, Dict
 
+from core.logger import logger
 from core.ports.price_data_port import PriceDataPort, StockPriceInfo
 
 
@@ -25,7 +26,7 @@ class NaverPriceDataAdapter(PriceDataPort):
         self.session.headers.update({
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         })
-        print(f"[Adapter:NaverPrice] 초기화 완료 (max_workers={self.max_workers})")
+        logger.info(f"[Adapter:NaverPrice] 초기화 완료 (max_workers={self.max_workers})")
 
     def get_price_info(self, ticker: str, date_str: str) -> Optional[StockPriceInfo]:
         """단일 종목의 가격 정보를 네이버 fchart API를 통해 조회합니다."""
@@ -43,7 +44,7 @@ class NaverPriceDataAdapter(PriceDataPort):
             root = ET.fromstring(xml_text)
             items = root.findall('.//item')
             if not items:
-                print(f"  [NaverPrice] {ticker} 데이터 없음")
+                logger.warning(f"[NaverPrice] {ticker} 데이터 없음")
                 return None
                 
             historical_highs = []
@@ -71,10 +72,10 @@ class NaverPriceDataAdapter(PriceDataPort):
             # (예: 크롤링 당일 네이버 반영 지연 등) 마지막 과거 영업일의 종가를 임시로 사용
             if not found_date:
                 if not historical_highs:
-                    print(f"  [NaverPrice] {ticker} 기준일({date_str}) 및 과거 데이터 없음")
+                    logger.warning(f"[NaverPrice] {ticker} 기준일({date_str}) 및 과거 데이터 없음")
                     return None
                 close_price = last_close_price
-                print(f"  [NaverPrice] {ticker} 기준일({date_str}) 미발견, 최근 종가({close_price}) 사용")
+                logger.warning(f"[NaverPrice] {ticker} 기준일({date_str}) 미발견, 최근 종가({close_price}) 사용")
 
             all_time_high = max(historical_highs) if historical_highs else close_price
             
@@ -89,12 +90,12 @@ class NaverPriceDataAdapter(PriceDataPort):
             )
 
         except Exception as e:
-            print(f"  [NaverPrice] {ticker} 차트 조회 오류: {e}")
+            logger.error(f"[NaverPrice] {ticker} 차트 조회 오류: {e}")
             return None
 
     def get_bulk_price_info(self, tickers: list[str], date_str: str) -> dict[str, StockPriceInfo]:
         """PriceDataPort 구현: 여러 종목의 가격 정보(신고가 포함)를 ThreadPool로 빠르게 반환합니다."""
-        print(f"  [NaverPrice] {len(tickers)}개 종목 벌크 가격 조회 시작 ({date_str})")
+        logger.info(f"[NaverPrice] {len(tickers)}개 종목 벌크 가격 조회 시작 ({date_str})")
         
         result: Dict[str, StockPriceInfo] = {}
         
@@ -111,7 +112,7 @@ class NaverPriceDataAdapter(PriceDataPort):
                     if price_info:
                         result[ticker] = price_info
                 except Exception as e:
-                    print(f"  [NaverPrice] {ticker} 배치 작업 오류: {e}")
-                    
-        print(f"  [NaverPrice] 벌크 조회 완료: {len(result)}/{len(tickers)}개 성공")
+                    logger.error(f"[NaverPrice] {ticker} 배치 작업 오류: {e}")
+
+        logger.info(f"[NaverPrice] 벌크 조회 완료: {len(result)}/{len(tickers)}개 성공")
         return result

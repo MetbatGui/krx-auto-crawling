@@ -16,7 +16,7 @@ def test_fetch_all_data_success():
     excel_bytes = output.getvalue()
     
     fake_adapter = FakeKrxAdapter(fake_data=excel_bytes)
-    service = KrxFetchService(krx_port=fake_adapter)
+    service = KrxFetchService(krx_port=fake_adapter, request_delay_seconds=0)
     
     # When
     results = service.fetch_all_data("20250101")

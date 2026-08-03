@@ -42,7 +42,8 @@ class TestRawOverwrite:
         service = KrxFetchService(
             krx_port=mock_krx_port,
             storage_port=mock_storage_port,
-            use_raw=True
+            use_raw=True,
+            request_delay_seconds=0
         )
 
         # 2. Execution
@@ -89,7 +90,8 @@ class TestRawOverwrite:
         service = KrxFetchService(
             krx_port=mock_krx_port,
             storage_port=mock_storage_port,
-            use_raw=True
+            use_raw=True,
+            request_delay_seconds=0
         )
         
         # 2. Execution

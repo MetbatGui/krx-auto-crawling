@@ -1,5 +1,6 @@
-from typing import List, Optional
+from typing import List, Optional, Tuple
 import datetime
+import time
 import pandas as pd
 import io
 import warnings
@@ -8,6 +9,10 @@ from core.domain.models import KrxData, Market, Investor
 from core.ports.krx_data_port import KrxDataPort
 from core.ports.storage_port import StoragePort
 from core.logger import logger
+
+# 연속된 KRX 웹 요청 사이의 최소 대기 시간(초). 짧은 시간에 몰아치는 요청으로 인한
+# 세션/IP 차단 위험을 줄이기 위함. 로컬 캐시(Raw 파일)를 사용한 경우는 대기하지 않음.
+REQUEST_DELAY_SECONDS = 1.0
 
 class KrxFetchService:
     """KRX 데이터 수집 및 표준화를 담당하는 헬퍼 서비스.
@@ -18,17 +23,25 @@ class KrxFetchService:
         use_raw (bool): 로컬 Raw 파일 사용 여부.
     """
 
-    def __init__(self, krx_port: KrxDataPort, storage_port: Optional[StoragePort] = None, use_raw: bool = False):
+    def __init__(
+        self,
+        krx_port: KrxDataPort,
+        storage_port: Optional[StoragePort] = None,
+        use_raw: bool = False,
+        request_delay_seconds: float = REQUEST_DELAY_SECONDS,
+    ):
         """KrxFetchService 초기화.
 
         Args:
             krx_port (KrxDataPort): KRX 데이터 포트 인터페이스.
             storage_port (Optional[StoragePort]): Raw 파일 처리를 위한 저장소 포트.
             use_raw (bool): True일 경우 로컬 Raw 파일 우선 사용 및 덮어쓰기.
+            request_delay_seconds (float): 연속 웹 요청 사이의 대기 시간(초).
         """
         self.krx_port = krx_port
         self.storage_port = storage_port
         self.use_raw = use_raw
+        self.request_delay_seconds = request_delay_seconds
 
     def fetch_all_data(self, date_str: Optional[str] = None) -> List[KrxData]:
         """모든 타겟(시장/투자자)에 대해 데이터를 수집하고 가공합니다.
@@ -52,7 +65,8 @@ class KrxFetchService:
 
         logger.info(f"[Service:KrxFetch] {date_str} 데이터 수집 시작...")
 
-        def fetch_one(market: Market, investor: Investor) -> Optional[KrxData]:
+        def fetch_one(market: Market, investor: Investor) -> Tuple[KrxData | None, bool]:
+            made_web_request = False
             try:
                 # KRX -> 한글 매핑 (파일명 생성용)
                 market_kr = "코스피" if market == Market.KOSPI else "코스닥"
@@ -76,7 +90,8 @@ class KrxFetchService:
                 # 1. 원본 데이터 수집 (로컬에 없거나 use_raw=False인 경우)
                 if raw_bytes is None:
                     raw_bytes = self.krx_port.fetch_net_value_data(market, investor, date_str)
-                    
+                    made_web_request = True
+
                     # 1.5. Raw 파일 저장 (Cache)
                     # 수집한 원본 데이터(Byte)를 그대로 저장하여 캐싱
                     if self.storage_port and raw_bytes:
@@ -88,7 +103,7 @@ class KrxFetchService:
                 
                 if df.empty:
                     logger.warning(f"[Service:KrxFetch] {market.value} {investor.value} 데이터가 비어있습니다 (휴장일 등).")
-                    return None
+                    return None, made_web_request
 
                 # 3. KrxData 객체 생성
                 krx_data = KrxData(
@@ -98,17 +113,19 @@ class KrxFetchService:
                     data=df
                 )
                 logger.info(f"[Service:KrxFetch] [OK] {market.value} {investor.value} 수집 및 가공 완료 ({len(df)}행)")
-                return krx_data
+                return krx_data, made_web_request
 
             except Exception as e:
                 logger.error(f"[Service:KrxFetch] [Error] {market.value} {investor.value} 처리 중 오류 발생: {e}")
-                return None
+                return None, made_web_request
 
-        # 순차적으로 실행
+        # 순차적으로 실행 (연속 웹 요청 사이에는 지연을 두어 차단 위험을 줄임)
         for market, investor in targets:
-            result = fetch_one(market, investor)
+            result, made_web_request = fetch_one(market, investor)
             if result is not None:
                 results.append(result)
+            if made_web_request and self.request_delay_seconds > 0:
+                time.sleep(self.request_delay_seconds)
 
         return results
 

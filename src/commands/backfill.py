@@ -1,9 +1,14 @@
 import typer
 import datetime
 import os
+import time
 from typing import Optional, List
 from dotenv import load_dotenv
 from core.logger import logger
+
+# 백필 시 날짜 사이에 두는 지연 시간(초). 단기간에 여러 영업일을 연속으로 웹 수집할 때
+# KRX 서버에 몰아치는 요청으로 인한 차단 위험을 완화하기 위함.
+BACKFILL_DATE_DELAY_SECONDS = 2.0
 
 # Ports & Services
 from core.services.daily_routine_service import DailyRoutineService
@@ -152,14 +157,19 @@ def backfill(
     success_count = 0
     fail_count = 0
     
-    for ds in target_dates:
+    for i, ds in enumerate(target_dates):
         try:
             logger.info(f"[Backfill] {ds} 처리 중...")
             routine_service.execute(date_str=ds, force=force)
             success_count += 1
         except Exception as e:
-            logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}")
+            logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}", exc_info=True)
             fail_count += 1
+
+        # 날짜 간 지연 (연속 KRX 웹 요청으로 인한 차단 위험 완화). use_raw 모드에서는
+        # 로컬 캐시만 사용하는 경우가 많아 건너뜀.
+        if not use_raw and i < len(target_dates) - 1:
+            time.sleep(BACKFILL_DATE_DELAY_SECONDS)
             
     logger.info(f"[Backfill] 완료 - 성공: {success_count}, 실패: {fail_count}")
     if target_dates:

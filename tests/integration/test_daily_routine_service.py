@@ -75,7 +75,7 @@ def daily_routine_service(fake_storage, fake_krx):
     )
 
     # 2. Services
-    fetch_service = KrxFetchService(krx_port=fake_krx)
+    fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
     master_data_service = MasterDataService()
     master_service = MasterReportService(
         source_storage=source_storage, 

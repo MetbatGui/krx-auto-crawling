@@ -9,6 +9,7 @@ from typing import Optional, List, Tuple
 from core.ports.krx_data_port import KrxDataPort
 from core.ports.price_data_port import PriceDataPort, StockPriceInfo
 from core.domain.models import Market, Investor
+from core.logger import logger
 
 class NativeKrxAdapter(KrxDataPort, PriceDataPort):
     """KRX API를 직접 호출하여 순매수 데이터와 과거 가격 데이터를 통합 조회하는 어댑터"""
@@ -35,16 +36,16 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
         self.username = os.getenv("KRX_USERNAME")
         self.password = os.getenv("KRX_PASSWORD")
         if not self.username or not self.password:
-            print("  [Adapter:NativeKrx] 경고: KRX_USERNAME, KRX_PASSWORD 환경변수가 설정되지 않았습니다.")
-            
+            logger.warning("[Adapter:NativeKrx] 경고: KRX_USERNAME, KRX_PASSWORD 환경변수가 설정되지 않았습니다.")
+
         self.is_logged_in = False
-        
+
         # 캐시 설정 (가격 조회용)
         self.cache_dir = "output/cache"
         self.cache_file = os.path.join(self.cache_dir, "price_cache.json")
         self.cache_data = self._load_cache()
-            
-        print("[Adapter:NativeKrx] 통합 어댑터 초기화 완료")
+
+        logger.info("[Adapter:NativeKrx] 통합 어댑터 초기화 완료")
 
     # =========================================================================
     # 세션 관리 및 공통 기능 영역
@@ -83,10 +84,10 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                 error_code = data.get("_error_code", "")
                 
             if error_code == "CD001":
-                print(f"  [NativeKrx] 세션 획득 완료 (회원번호: {data.get('MBR_NO', '')})")
+                logger.info(f"[NativeKrx] 세션 획득 완료 (회원번호: {data.get('MBR_NO', '')})")
                 self.is_logged_in = True
             else:
-                print(f"  [NativeKrx] 로그인 에러: {data}")
+                logger.error(f"[NativeKrx] 로그인 에러: {data}")
                 self.is_logged_in = False
                 
             # 기본 쿠키 세팅
@@ -94,7 +95,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
             self.session.cookies.set('lang', 'ko_KR', domain='data.krx.co.kr')
             
         except Exception as e:
-            print(f"  [NativeKrx] 로그인 요청 실패: {e}")
+            logger.error(f"[NativeKrx] 로그인 요청 실패: {e}")
             self.is_logged_in = False
 
     def _parse_num(self, val: str) -> float:
@@ -145,7 +146,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
     ) -> bytes:
         """KrxDataPort 구현: 직접 세션을 사용하여 데이터(Excel Bytes)를 가져옵니다."""
         target_date = date_str or datetime.date.today().strftime('%Y%m%d')
-        print(f"  [NativeKrx] {target_date} {market.value} {investor.value} 다운로드 시작")
+        logger.info(f"[NativeKrx] {target_date} {market.value} {investor.value} 다운로드 시작")
 
         max_retries = 3
         backoff_base_seconds = 2
@@ -164,7 +165,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
 
                 if len(otp_code) < 10 or 'LOGOUT' in otp_code:
                      if attempt < max_retries:
-                         print("  [NativeKrx] OTP 세션 만료(LOGOUT). 재로그인 후 즉시 재시도...")
+                         logger.warning("[NativeKrx] OTP 세션 만료(LOGOUT). 재로그인 후 즉시 재시도...")
                          self.is_logged_in = False
                          continue
                      else:
@@ -180,18 +181,18 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
 
                 file_bytes = download_response.content
                 if len(file_bytes) == 0:
-                    print(f"  [NativeKrx] 경고: 0 바이트 파일 다운로드됨")
+                    logger.warning("[NativeKrx] 경고: 0 바이트 파일 다운로드됨")
                 else:
-                    print(f"  [NativeKrx] 다운로드 성공 ({len(file_bytes)} bytes)")
+                    logger.info(f"[NativeKrx] 다운로드 성공 ({len(file_bytes)} bytes)")
 
                 return file_bytes
 
             except Exception as e:
                 last_error = e
-                print(f"  [NativeKrx] 다운로드 에러: {e}")
+                logger.error(f"[NativeKrx] 다운로드 에러: {e}")
                 if attempt < max_retries:
                     wait_seconds = backoff_base_seconds * (2 ** attempt)
-                    print(f"  [NativeKrx] {wait_seconds}초 대기 후 재시도... ({attempt + 1}/{max_retries})")
+                    logger.info(f"[NativeKrx] {wait_seconds}초 대기 후 재시도... ({attempt + 1}/{max_retries})")
                     self.is_logged_in = False
                     time.sleep(wait_seconds)
                     continue
@@ -210,7 +211,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                 with open(self.cache_file, 'r', encoding='utf-8') as f:
                     return json.load(f)
             except Exception as e:
-                print(f"  [NativeKrx] 캐시 로드 실패: {e}")
+                logger.warning(f"[NativeKrx] 캐시 로드 실패: {e}")
         return {}
         
     def _save_cache(self):
@@ -220,12 +221,12 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
             with open(self.cache_file, 'w', encoding='utf-8') as f:
                 json.dump(self.cache_data, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            print(f"  [NativeKrx] 캐시 저장 에러: {e}")
+            logger.error(f"[NativeKrx] 캐시 저장 에러: {e}")
 
     def get_full_ticker_map(self, date_str: Optional[str] = None) -> dict[str, str]:
         """전종목 시세 데이터를 조회하여 종목명 -> 종목코드 매핑을 반환합니다."""
         target_date = date_str or datetime.date.today().strftime('%Y%m%d')
-        print(f"  [NativeKrx] 전종목 티커 매핑 조회 시작 ({target_date})")
+        logger.info(f"[NativeKrx] 전종목 티커 매핑 조회 시작 ({target_date})")
         
         url = f"{self.BASE_URL}/comm/bldAttendant/getJsonData.cmd"
         payload = {
@@ -254,10 +255,10 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                 if name and ticker:
                     ticker_map[name] = ticker
             
-            print(f"  [NativeKrx] 매핑 완료: {len(ticker_map)}개 종목 확보")
+            logger.info(f"[NativeKrx] 매핑 완료: {len(ticker_map)}개 종목 확보")
             return ticker_map
         except Exception as e:
-            print(f"  [NativeKrx] 매핑 조회 실패: {e}")
+            logger.error(f"[NativeKrx] 매핑 조회 실패: {e}")
             return {}
 
     def _get_isu_cd(self, ticker: str, date_str: str) -> Optional[str]:
@@ -281,20 +282,20 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                      res = self.session.post(url, data=payload, timeout=15)
                  
             if res.status_code != 200:
-                print(f"  [NativeKrx] 종목 풀코드 조회 실패 (HTTP {res.status_code})")
+                logger.warning(f"[NativeKrx] 종목 풀코드 조회 실패 (HTTP {res.status_code})")
                 return None
-                
+
             data = res.json()
             output = data.get('OutBlock_1', []) or data.get('output', [])
             for row in output:
                 if row.get('ISU_SRT_CD') == ticker:
                     return row.get('ISU_CD')
-                    
-            print(f"  [NativeKrx] 코드 {ticker}를 마켓 데이터에서 찾을 수 없습니다.")
+
+            logger.warning(f"[NativeKrx] 코드 {ticker}를 마켓 데이터에서 찾을 수 없습니다.")
             return f"A{ticker}"
-            
+
         except Exception as e:
-            print(f"  [NativeKrx] {ticker} 풀코드 조회 오류: {e}")
+            logger.error(f"[NativeKrx] {ticker} 풀코드 조회 오류: {e}")
             return f"A{ticker}"
 
     def _fetch_bulk_price_change(self, market_id: str, start_date: str, end_date: str) -> list[dict]:
@@ -329,12 +330,12 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
             data = res.json()
             return data.get('OutBlock_1', []) or data.get('output', [])
         except Exception as e:
-            print(f"  [NativeKrx] 벌크 시세 조회 실패 ({market_id}, {start_date}~{end_date}): {e}")
+            logger.error(f"[NativeKrx] 벌크 시세 조회 실패 ({market_id}, {start_date}~{end_date}): {e}")
             return []
 
     def get_bulk_price_info(self, tickers: list[str], date_str: str) -> dict[str, StockPriceInfo]:
         """PriceDataPort 구현: 벌크 조회를 통해 여러 종목의 가격 정보(신고가 포함)를 한 번에 반환합니다."""
-        print(f"  [NativeKrx] {len(tickers)}개 종목 벌크 가격 조회 시작 ({date_str})")
+        logger.info(f"[NativeKrx] {len(tickers)}개 종목 벌크 가격 조회 시작 ({date_str})")
         
         target_dt = datetime.datetime.strptime(date_str, "%Y%m%d")
         cutoff_52w = (target_dt - datetime.timedelta(days=365)).strftime("%Y%m%d")
@@ -405,12 +406,12 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                     all_time_high=data['ath']
                 )
         
-        print(f"  [NativeKrx] 벌크 조회 완료: {len(result)}/{len(tickers)}개 성공")
+        logger.info(f"[NativeKrx] 벌크 조회 완료: {len(result)}/{len(tickers)}개 성공")
         return result
 
     def get_price_info(self, ticker: str, date_str: str) -> Optional[StockPriceInfo]:
         """PriceDataPort 구현: 종목의 전체 혹은 1년치 가격 정보를 조회하여 최고가 정보 반환"""
-        print(f"  [NativeKrx] {ticker} 가격 조회 ({date_str})...")
+        logger.info(f"[NativeKrx] {ticker} 가격 조회 ({date_str})...")
         
         try:
             target_date_dt = datetime.datetime.strptime(date_str, "%Y%m%d")
@@ -441,7 +442,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                     use_cache = True
                     cached_ath = float(cached_info['all_time_high'])
                     start_dt = min(cutoff_52w, last_updated_dt + datetime.timedelta(days=1))
-                    print(f"  [NativeKrx] 캐시 적용! (기존 역.신: {cached_ath:,.0f}, API 범위:{start_dt.strftime('%Y%m%d')}~)")
+                    logger.info(f"[NativeKrx] 캐시 적용! (기존 역.신: {cached_ath:,.0f}, API 범위:{start_dt.strftime('%Y%m%d')}~)")
             except ValueError:
                 pass
         
@@ -501,12 +502,12 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
                             recent_52w_highs.append(high_val)
                             
             except Exception as e:
-                print(f"  [NativeKrx] 차트 청크({chunk_start}~{chunk_end}) 로드 오류: {e}")
+                logger.error(f"[NativeKrx] 차트 청크({chunk_start}~{chunk_end}) 로드 오류: {e}")
                 time.sleep(1.0)
                 continue
-                
+
         if close_price is None or close_price <= 0:
-            print(f"  [NativeKrx] {ticker} {date_str} 기준 종가(거래기록)가 없습니다.")
+            logger.warning(f"[NativeKrx] {ticker} {date_str} 기준 종가(거래기록)가 없습니다.")
             return None
             
         if not all_time_highs and not use_cache:
@@ -524,7 +525,7 @@ class NativeKrxAdapter(KrxDataPort, PriceDataPort):
         }
         self._save_cache()
             
-        print(f"  [NativeKrx] {ticker} 계산: 종가 {close_price:,.0f}, 52신 {high_52w:,.0f}, 역신 {all_time_high:,.0f}")
+        logger.info(f"[NativeKrx] {ticker} 계산: 종가 {close_price:,.0f}, 52신 {high_52w:,.0f}, 역신 {all_time_high:,.0f}")
 
         return StockPriceInfo(
             ticker=ticker,

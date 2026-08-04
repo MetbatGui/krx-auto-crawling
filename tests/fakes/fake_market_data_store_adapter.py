@@ -70,6 +70,6 @@ class FakeMarketDataStoreAdapter(MarketDataStorePort):
     def _dates_for(self, market: Market, investor: Investor) -> List[str]:
         return [
             date_str
-            for (m, inv, date_str) in self.netbuy.keys()
+            for (m, inv, date_str) in self.netbuy
             if m == market.value and inv == investor.value
         ]

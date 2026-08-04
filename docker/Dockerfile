@@ -22,13 +22,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"
 
-# Install Playwright browsers and system dependencies
-# This is required because the base image is 'slim' and lacks browser libs
-# We run this as root before switching users
-# Note: --with-deps installs system dependencies (requires root)
-RUN playwright install-deps \
-    && playwright install chromium
-
 # Then, add the rest of the project source code and install it
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \

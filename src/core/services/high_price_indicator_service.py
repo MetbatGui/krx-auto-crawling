@@ -6,6 +6,7 @@
 """
 from typing import Dict, Tuple, Optional
 from core.ports.price_data_port import PriceDataPort, StockPriceInfo
+from core.logger import logger
 
 
 class HighPriceIndicatorService:
@@ -47,7 +48,7 @@ class HighPriceIndicatorService:
         result = {}
         tickers = list(ticker_map.values())
         
-        print(f"[Service:HighPriceIndicator] 신고가 지표 벌크 분석 시작 ({len(tickers)}개 종목, {date_str})")
+        logger.info(f"[Service:HighPriceIndicator] 신고가 지표 벌크 분석 시작 ({len(tickers)}개 종목, {date_str})")
         
         try:
             # 벌크 데이터 조회 (O(1) 수준의 네트워크 요청)
@@ -64,13 +65,13 @@ class HighPriceIndicatorService:
                     result[stock_name] = {'text': None, 'color': None}
                     
         except Exception as e:
-            print(f"  [Service:HighPriceIndicator] ⚠️ 벌크 분석 중 오류 발생: {e}")
+            logger.error(f"[Service:HighPriceIndicator] 벌크 분석 중 오류 발생: {e}")
             # 전체 실패 시 빈 값으로 채움
             for stock_name in ticker_map.keys():
                 result[stock_name] = {'text': None, 'color': None}
         
         indicators_count = sum(1 for v in result.values() if v.get('text') is not None)
-        print(f"[Service:HighPriceIndicator] 분석 완료 ({indicators_count}개 지표 발견)")
+        logger.info(f"[Service:HighPriceIndicator] 분석 완료 ({indicators_count}개 지표 발견)")
         
         return result
     

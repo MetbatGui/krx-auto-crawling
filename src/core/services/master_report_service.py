@@ -14,6 +14,7 @@ from core.ports.market_data_store_port import MarketDataStorePort
 from core.domain.models import Investor, KrxData, Market
 from core.services.master_data_service import MasterDataService
 from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
+from core.logger import logger
 
 
 class MasterReportService:
@@ -70,15 +71,15 @@ class MasterReportService:
         Returns:
             Dict[str, List[str]]: 각 리포트의 Top 20 종목 딕셔너리.
         """
-        print(f"[Service:MasterReport] 마스터 리포트 업데이트 시작...")
-        
+        logger.info("[Service:MasterReport] 마스터 리포트 업데이트 시작...")
+
         top_stocks_map = {}
-        
+
         for item in data_list:
             if item.data.empty:
-                print(f"  [Service:MasterReport] [Warn]  {item.key} 데이터가 비어있어 건너뜁니다.")
+                logger.warning(f"  [Service:MasterReport] {item.key} 데이터가 비어있어 건너뜁니다.")
                 continue
-            
+
             try:
                 report_date = datetime.datetime.strptime(item.date_str, '%Y%m%d').date()
                 top_stocks = self._update_single_report(
@@ -88,7 +89,7 @@ class MasterReportService:
                 if top_stocks:
                     top_stocks_map[item.key] = top_stocks
             except Exception as e:
-                print(f"  [Service:MasterReport] [Error] {item.key} 업데이트 실패: {e}")
+                logger.error(f"  [Service:MasterReport] {item.key} 업데이트 실패: {e}")
         
         return top_stocks_map
     
@@ -114,7 +115,7 @@ class MasterReportService:
         """
         base_name = self.file_map.get(report_key)
         if not base_name:
-            print(f"    -> [Service:MasterReport] [Error] 알 수 없는 리포트 키: {report_key}")
+            logger.error(f"    -> [Service:MasterReport] 알 수 없는 리포트 키: {report_key}")
             return []
         
         # 동적 경로 및 파일명 생성
@@ -137,7 +138,7 @@ class MasterReportService:
         pivot_sheet_name = report_date.strftime('%m%d')
         date_int = int(report_date.strftime('%Y%m%d'))
         
-        print(f"    -> [Service:MasterReport] {file_name} 업데이트 시작... (경로: {subdir})")
+        logger.info(f"    -> [Service:MasterReport] {file_name} 업데이트 시작... (경로: {subdir})")
         
         # 1. 이미 존재하는 피벗 시트 확인 (최적화)
         # force=True인 경우 기존 피벗 시트 확인을 건너뛰고 덮어씁니다.
@@ -180,11 +181,11 @@ class MasterReportService:
             )
             
             if not existing_pivot.empty:
-                print(f"    -> [Service:MasterReport] [Warn] {pivot_sheet_name} 피벗 시트가 이미 존재하여 업데이트를 건너뜁니다.")
+                logger.warning(f"    -> [Service:MasterReport] {pivot_sheet_name} 피벗 시트가 이미 존재하여 업데이트를 건너뜁니다.")
                 return self.data_service.extract_top_stocks(existing_pivot, top_n=30)
-                
+
         except Exception as e:
-            print(f"    -> [Service:MasterReport] 피벗 시트 확인 중 오류 (무시하고 진행): {e}")
+            logger.error(f"    -> [Service:MasterReport] 피벗 시트 확인 중 오류 (무시하고 진행): {e}")
             
         return None
 

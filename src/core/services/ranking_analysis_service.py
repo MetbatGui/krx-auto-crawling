@@ -6,6 +6,7 @@ from typing import List
 from core.domain.models import KrxData
 from core.services.ranking_data_service import RankingDataService
 from core.ports.ranking_report_port import RankingReportPort
+from core.logger import logger
 
 
 class RankingAnalysisService:
@@ -32,7 +33,7 @@ class RankingAnalysisService:
         """
         self.data_service = data_service
         self.report_port = report_port
-        print("[Service:RankingAnalysis] 초기화 완료")
+        logger.info("[Service:RankingAnalysis] 초기화 완료")
     
     def update_ranking_report(self, data_list: List[KrxData]) -> None:
         """순위표 전체 업데이트 워크플로우를 실행합니다.
@@ -69,9 +70,9 @@ class RankingAnalysisService:
         common_stocks: dict
     ):
         """리포트 업데이트를 실행합니다."""
-        print(f"    -> [Service:RankingAnalysis] 순위표 업데이트 시작...")
-        
+        logger.info("    -> [Service:RankingAnalysis] 순위표 업데이트 시작...")
+
         success = self.report_port.update_report(report_date, data_map, common_stocks)
-        
+
         status = "[OK] 순위표 업데이트 완료" if success else "[Error] 순위표 업데이트 실패"
-        print(f"    -> [Service:RankingAnalysis] {status}")
+        logger.info(f"    -> [Service:RankingAnalysis] {status}")

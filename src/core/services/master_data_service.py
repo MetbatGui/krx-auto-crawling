@@ -5,6 +5,7 @@
 """
 import pandas as pd
 from typing import List
+from core.logger import logger
 
 
 class MasterDataService:
@@ -47,11 +48,11 @@ class MasterDataService:
                 [self.excel_columns]
             )
             
-            print(f"    -> [Service:MasterData] 데이터 변환 완료 ({len(formatted_df)}개 종목)")
+            logger.info(f"    -> [Service:MasterData] 데이터 변환 완료 ({len(formatted_df)}개 종목)")
             return formatted_df
-            
+
         except Exception as e:
-            print(f"    -> [Service:MasterData] [Error] 데이터 변환 실패: {e}")
+            logger.error(f"    -> [Service:MasterData] 데이터 변환 실패: {e}")
             raise
     
     def check_duplicate_date(
@@ -80,7 +81,7 @@ class MasterDataService:
             is_duplicate = target_date_str in existing_dates
             
             if is_duplicate:
-                print(f"    -> [Service:MasterData] [Warn] {date_int} 데이터 중복 발견")
+                logger.warning(f"    -> [Service:MasterData] {date_int} 데이터 중복 발견")
             
             return is_duplicate
         except Exception:
@@ -105,7 +106,7 @@ class MasterDataService:
         else:
             merged = pd.concat([existing_df, new_df], ignore_index=True)
         
-        print(f"    -> [Service:MasterData] 데이터 병합 완료 (총 {len(merged)}줄)")
+        logger.info(f"    -> [Service:MasterData] 데이터 병합 완료 (총 {len(merged)}줄)")
         return merged
     
     def calculate_pivot(
@@ -123,7 +124,7 @@ class MasterDataService:
             pd.DataFrame: 정렬된 피벗 DataFrame (총계 포함).
         """
         if data.empty:
-            print(f"    -> [Service:MasterData] [Warn] 데이터가 비어있어 피벗을 생성할 수 없습니다.")
+            logger.warning("    -> [Service:MasterData] 데이터가 비어있어 피벗을 생성할 수 없습니다.")
             return pd.DataFrame()
         
         try:
@@ -147,11 +148,11 @@ class MasterDataService:
             pivot['총계'] = pivot.sum(axis=1)
             pivot_sorted = pivot.sort_values(by='총계', ascending=False)
             
-            print(f"    -> [Service:MasterData] 피벗 테이블 계산 완료")
+            logger.info("    -> [Service:MasterData] 피벗 테이블 계산 완료")
             return pivot_sorted
-            
+
         except Exception as e:
-            print(f"    -> [Service:MasterData] [Error] 피벗 계산 실패: {e}")
+            logger.error(f"    -> [Service:MasterData] 피벗 계산 실패: {e}")
             return pd.DataFrame()
     
     def extract_top_stocks(
@@ -169,10 +170,10 @@ class MasterDataService:
             List[str]: 상위 N개 종목명 리스트.
         """
         if pivot_data.empty or '총계' not in pivot_data.columns:
-            print(f"    -> [Service:MasterData] [Warn] 피벗 데이터가 비어있거나 총계 컬럼이 없습니다")
+            logger.warning("    -> [Service:MasterData] 피벗 데이터가 비어있거나 총계 컬럼이 없습니다")
             return []
-        
+
         top_stocks = pivot_data.nlargest(top_n, '총계').index.tolist()
-        print(f"    -> [Service:MasterData] Top {len(top_stocks)} 종목 추출 완료")
+        logger.info(f"    -> [Service:MasterData] Top {len(top_stocks)} 종목 추출 완료")
         
         return top_stocks

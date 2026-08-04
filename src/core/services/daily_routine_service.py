@@ -1,6 +1,6 @@
 import datetime
-from typing import List, Optional
-from core.domain.models import KrxData
+from typing import Dict, List, Optional
+from core.domain.models import Investor, KrxData, Market
 from core.services.krx_fetch_service import KrxFetchService
 from core.services.master_report_service import MasterReportService
 from core.services.ranking_analysis_service import RankingAnalysisService
@@ -8,6 +8,10 @@ from core.ports.watchlist_port import WatchlistPort
 from core.ports.market_data_store_port import MarketDataStorePort
 from core.ports.price_data_port import PriceDataPort
 from core.logger import logger
+
+# 자동 백필이 되돌아볼 최근 영업일 수 (주말은 스킵). 연휴 등으로 크론이 며칠 못 돈
+# 경우를 자동으로 따라잡기 위함 - 명시적 범위 지정 백필(backfill.py)과는 별개.
+AUTO_BACKFILL_LOOKBACK_BUSINESS_DAYS = 5
 
 
 class DailyRoutineService:
@@ -49,29 +53,67 @@ class DailyRoutineService:
         self.market_data_store = market_data_store
         self.price_port = price_port
 
-    def execute(self, date_str: Optional[str] = None, force: bool = False):
+    def execute(self, date_str: Optional[str] = None, force: bool = False, auto_backfill: bool = True):
         """전체 일일 루틴을 실행합니다.
 
         Args:
             date_str (Optional[str]): 실행할 날짜 문자열 (YYYYMMDD). None일 경우 오늘 날짜를 사용합니다.
             force (bool): True일 경우 기존 파일 존재 여부와 관계없이 강제 실행 및 덮어쓰기를 수행합니다.
+            auto_backfill (bool): True면 date_str 이전 최근 영업일 중 DB에 없는 날짜를 먼저
+                자동으로 채웁니다. backfill.py처럼 명시적 날짜 범위를 직접 순회하는 호출부는
+                이중으로 과거를 훑지 않도록 False로 호출해야 합니다.
         """
         if date_str is None:
             date_str = datetime.date.today().strftime('%Y%m%d')
 
         logger.info(f"[DailyRoutineService] 루틴 시작 (Date: {date_str}, Force: {force})")
 
-        data_list = self._fetch(date_str)
+        fetched: Dict[str, List[KrxData]] = {}
 
-        if not data_list:
+        if auto_backfill:
+            for gap_date in self._detect_recent_gaps(date_str):
+                gap_data = self._fetch(gap_date)
+                if gap_data:
+                    fetched[gap_date] = gap_data
+
+        today_data = self._fetch(date_str)
+        if today_data:
+            fetched[date_str] = today_data
+
+        if not fetched:
             logger.error("[DailyRoutineService] 데이터 확보 실패 (수집 불가). 루틴을 종료합니다.")
             return
 
-        logger.info(f"[DailyRoutineService] 데이터 확보 완료 ({len(data_list)}건). 리포트 작업 시작")
+        logger.info(f"[DailyRoutineService] 데이터 확보 완료 ({len(fetched)}개 날짜). 리포트 작업 시작")
 
-        self._build(data_list, date_str, force)
+        for d in sorted(fetched.keys()):
+            self._build(fetched[d], d, force)
 
         logger.info("[DailyRoutineService] 모든 루틴이 완료되었습니다.")
+
+    def _detect_recent_gaps(self, before_date_str: str) -> List[str]:
+        """before_date_str 이전 최근 영업일 중 DB에 없는 날짜를 오래된 순으로 반환합니다."""
+        before = datetime.datetime.strptime(before_date_str, '%Y%m%d').date()
+
+        candidates = []
+        cursor = before - datetime.timedelta(days=1)
+        while len(candidates) < AUTO_BACKFILL_LOOKBACK_BUSINESS_DAYS:
+            if cursor.weekday() < 5:
+                candidates.append(cursor.strftime('%Y%m%d'))
+            cursor -= datetime.timedelta(days=1)
+        candidates.reverse()
+
+        missing = [d for d in candidates if self._is_missing(d)]
+        if missing:
+            logger.info(f"[DailyRoutineService] 자동 백필 대상 감지: {missing}")
+        return missing
+
+    def _is_missing(self, date_str: str) -> bool:
+        """해당 날짜의 데이터가 DB에 없는지 확인합니다.
+
+        KRX는 거래일이면 4개 조합(시장×투자자) 모두를 발행하므로, 하나만 대표로 확인합니다.
+        """
+        return self.market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, date_str).empty
 
     def _fetch(self, date_str: str) -> List[KrxData]:
         """데이터를 수집하고 SSOT(market_data_store)에 저장합니다."""

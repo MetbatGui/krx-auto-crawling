@@ -165,7 +165,9 @@ def backfill(
     for i, ds in enumerate(target_dates):
         try:
             logger.info(f"[Backfill] {ds} 처리 중...")
-            routine_service.execute(date_str=ds, force=force)
+            # 기간 백필은 이미 명시적 날짜 범위를 순회하므로, execute()의 자동 백필
+            # (실행일 이전 최근 영업일 스윕)은 끄고 해당 날짜만 처리한다.
+            routine_service.execute(date_str=ds, force=force, auto_backfill=False)
             success_count += 1
         except Exception as e:
             logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}", exc_info=True)

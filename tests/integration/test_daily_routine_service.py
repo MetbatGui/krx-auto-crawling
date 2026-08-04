@@ -114,8 +114,8 @@ def test_daily_routine_execution_flow(daily_routine_service, fake_storage):
     target_date = "20250101"
     
     # When
-    daily_routine_service.execute(date_str=target_date)
-    
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
+
     # Then
     # 저장된 파일 경로들 확인
     saved_files = list(fake_storage.dataframes.keys()) + list(fake_storage.workbooks.keys()) + list(fake_storage.files.keys())
@@ -138,7 +138,7 @@ def test_daily_routine_upserts_netbuy_into_market_data_store(daily_routine_servi
     """수집 단계에서 순매수 데이터가 market_data_store에 저장되는지 검증"""
     target_date = "20250101"
 
-    daily_routine_service.execute(date_str=target_date)
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
 
     stored = fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, target_date)
     assert not stored.empty
@@ -191,7 +191,44 @@ def test_daily_routine_upserts_price_info_when_price_port_given(
         price_port=price_port
     )
 
-    service.execute(date_str="20250101")
+    service.execute(date_str="20250101", auto_backfill=False)
 
     stored_price = fake_market_data_store.get_price_info(["005930"], "20250101")
     assert stored_price["005930"].close_price == 100
+
+
+def test_execute_auto_backfills_recent_missing_weekdays(daily_routine_service, fake_krx, fake_market_data_store):
+    """auto_backfill=True(기본값)면 실행일 이전 최근 영업일 중 DB에 없는 날짜도 함께 수집해야 한다."""
+    target_date = "20250107"  # 화요일
+
+    # 갭 후보 중 하나(20250103, 금요일)는 이미 DB에 있다고 미리 채워둠 -> 재수집 대상에서 제외돼야 함
+    df = pd.DataFrame({'종목코드': ['005930'], '종목명': ['삼성전자'], '순매수_거래대금': [1]})
+    from core.domain.models import KrxData
+    fake_market_data_store.upsert_netbuy(
+        "20250103", [KrxData(Market.KOSPI, Investor.FOREIGNER, "20250103", df)]
+    )
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=True)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    # 20250106(월), 20250102(목), 20250101(수), 20241231(화) - 주말/이미 있는 20250103 제외
+    assert "20250103" not in fetched_dates  # 이미 DB에 있어 재수집 안 됨
+    assert "20250106" in fetched_dates
+    assert "20250102" in fetched_dates
+    assert target_date in fetched_dates
+    # 주말은 애초에 후보에도 없어야 함
+    assert "20250104" not in fetched_dates  # 토요일
+    assert "20250105" not in fetched_dates  # 일요일
+
+    # 갭으로 채운 날짜도 실제로 DB에 upsert 됐는지 확인
+    assert not fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, "20250106").empty
+
+
+def test_execute_auto_backfill_false_only_processes_given_date(daily_routine_service, fake_krx):
+    """auto_backfill=False면 갭을 훑지 않고 지정된 날짜만 처리해야 한다 (기간 백필용)."""
+    target_date = "20250107"
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    assert fetched_dates == {target_date}

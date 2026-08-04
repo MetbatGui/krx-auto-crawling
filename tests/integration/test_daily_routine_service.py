@@ -77,8 +77,9 @@ def daily_routine_service(fake_storage, fake_krx, fake_market_data_store):
     )
     
     ranking_report_adapter = RankingExcelAdapter(
-        source_storage=source_storage, 
-        target_storages=save_storages
+        source_storage=source_storage,
+        target_storages=save_storages,
+        market_data_store=fake_market_data_store
     )
 
     # 2. Services
@@ -162,7 +163,8 @@ def test_daily_routine_upserts_price_info_when_price_port_given(
     )
     ranking_report_adapter = RankingExcelAdapter(
         source_storage=fake_storage,
-        target_storages=[fake_storage]
+        target_storages=[fake_storage],
+        market_data_store=fake_market_data_store
     )
     fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
     master_service = MasterReportService(

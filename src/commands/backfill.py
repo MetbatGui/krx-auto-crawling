@@ -28,6 +28,7 @@ from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
 from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
+from infra.adapters.db.sqlite_market_data_adapter import SqliteMarketDataAdapter
 
 def backfill(
     start: str = typer.Option(..., "--start", "-s", help="시작 날짜 (YYYYMMDD)"),
@@ -111,11 +112,12 @@ def backfill(
     # 5. 어댑터 및 서비스 초기화 (crawl.py 로직 준수)
     unified_krx_adapter = NativeKrxAdapter()
     watchlist_adapter = WatchlistFileAdapter(storages=save_storages)
-    
+    market_data_store = SqliteMarketDataAdapter(storage_port=source_storage)
+
     master_sheet_adapter = MasterSheetAdapter()
     master_pivot_sheet_adapter = MasterPivotSheetAdapter()
     master_workbook_adapter = MasterWorkbookAdapter(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages,
         sheet_adapter=master_sheet_adapter,
         pivot_sheet_adapter=master_pivot_sheet_adapter
@@ -128,29 +130,32 @@ def backfill(
     )
     master_data_service = MasterDataService()
     master_service = MasterReportService(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages,
         data_service=master_data_service,
-        workbook_adapter=master_workbook_adapter
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=market_data_store
     )
-    
+
     ranking_data_service = RankingDataService(top_n=30)
     naver_price_adapter = NaverPriceDataAdapter(max_workers=10)
     ranking_report_adapter = RankingExcelAdapter(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages,
-        price_port=naver_price_adapter
+        market_data_store=market_data_store
     )
     ranking_service = RankingAnalysisService(
         data_service=ranking_data_service,
         report_port=ranking_report_adapter
     )
-    
+
     routine_service = DailyRoutineService(
         fetch_service=fetch_service,
         master_port=master_service,
         ranking_port=ranking_service,
-        watchlist_port=watchlist_adapter
+        watchlist_port=watchlist_adapter,
+        market_data_store=market_data_store,
+        price_port=naver_price_adapter
     )
     
     # 6. 실행

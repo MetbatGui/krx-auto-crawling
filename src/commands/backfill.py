@@ -29,6 +29,7 @@ from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
 from infra.adapters.db.sqlite_market_data_adapter import SqliteMarketDataAdapter
+from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 
 def backfill(
     start: str = typer.Option(..., "--start", "-s", help="시작 날짜 (YYYYMMDD)"),
@@ -64,6 +65,9 @@ def backfill(
     if dry_run:
         logger.info("[CLI:Backfill] Running in Dry-run Mode (No files will be written)")
 
+    # Drive 사용 시에도 처리 중에는 로컬 저장소만 읽고 쓴다. Drive는 실행이 끝난 뒤
+    # 변경된 파일만 한 번에 동기화하는 대상으로만 쓴다 (crawl.py와 동일한 이유).
+    drive_storage = None
     if drive:
         root_folder_id = os.getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
         if os.path.exists(TOKEN_FILE):
@@ -73,9 +77,7 @@ def backfill(
                 client_secret_file=CLIENT_SECRET_FILE if os.path.exists(CLIENT_SECRET_FILE) else None,
                 dry_run=dry_run
             )
-            save_storages.append(drive_storage)
-            source_storage = drive_storage
-            logger.info("[CLI:Backfill] Google Drive 모드 활성화 (Hybrid)")
+            logger.info("[CLI:Backfill] Storage Mode: Local(처리) + Drive(종료 후 동기화)")
     
     # 3. 완료된 날짜 스캔 (관심종목 폴더 활용)
     completed_dates = set()
@@ -161,7 +163,8 @@ def backfill(
     # 6. 실행
     success_count = 0
     fail_count = 0
-    
+    run_started_at = datetime.datetime.now() - datetime.timedelta(seconds=2)
+
     for i, ds in enumerate(target_dates):
         try:
             logger.info(f"[Backfill] {ds} 처리 중...")
@@ -181,3 +184,8 @@ def backfill(
     logger.info(f"[Backfill] 완료 - 성공: {success_count}, 실패: {fail_count}")
     if target_dates:
          logger.info(f"[Backfill] 대상: {target_dates}")
+
+    # 7. Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
+    if drive_storage:
+        logger.info("[CLI:Backfill] Google Drive 동기화 시작")
+        sync_recent_changes_to_drive(BASE_OUTPUT_PATH, run_started_at, drive_storage)

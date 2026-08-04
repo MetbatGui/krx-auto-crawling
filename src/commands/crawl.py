@@ -23,6 +23,7 @@ from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
 from infra.adapters.db.sqlite_market_data_adapter import SqliteMarketDataAdapter
+from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
@@ -71,8 +72,11 @@ def crawl(
     if dry_run:
         logger.info("--- [CLI] Running in Dry-run Mode (No files will be written) ---")
 
+    # Drive 사용 시에도 처리 중에는 로컬 저장소만 읽고 쓴다(source_storage/save_storages는
+    # local_storage 그대로) - DB/워크북을 메서드 호출마다 Drive와 왕복하면 느리기 때문.
+    # Drive는 실행이 끝난 뒤 변경된 파일만 한 번에 동기화하는 대상으로만 쓴다.
+    drive_storage = None
     if drive:
-        # Google Drive Mode
         root_folder_id = os.getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
         try:
             if os.path.exists(TOKEN_FILE):
@@ -83,24 +87,16 @@ def crawl(
                     client_secret_file=CLIENT_SECRET_FILE if os.path.exists(CLIENT_SECRET_FILE) else None,
                     dry_run=dry_run
                 )
-                
-                logger.info(f"--- [CLI] Storage Mode: Hybrid (Source: Drive, Target: Local+Drive) ---")
-                
-                # Source를 Drive로 변경하여 최신 데이터를 가져옴
-                source_storage = drive_storage
-                
-                # 저장 대상에 Drive 추가
-                save_storages.append(drive_storage)
-                
+                logger.info("--- [CLI] Storage Mode: Local(처리) + Drive(종료 후 동기화) ---")
             else:
                 logger.error(f"[CLI] Google Drive 토큰 파일 없음 ({TOKEN_FILE})")
                 logger.error("`netbuy auth` 명령어를 실행하여 인증을 먼저 진행해주세요.")
                 raise typer.Exit(code=1)
-            
+
         except Exception as e:
             logger.error(f"[CLI] Google Drive 초기화 실패: {e}")
             raise typer.Exit(code=1)
-            
+
     else:
         # Local Mode (Default)
         logger.info(f"--- [CLI] Storage Mode: Local Only ---")
@@ -161,11 +157,17 @@ def crawl(
     )
 
     # 7. 메인 루틴 실행
+    run_started_at = datetime.datetime.now() - datetime.timedelta(seconds=2)
     try:
         routine_service.execute(date_str=target_date, force=force)
     except Exception as e:
         logger.error(f"[CLI] [Critical] Critical Error during execution: {e}")
         raise typer.Exit(code=1)
+
+    # 8. Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
+    if drive_storage:
+        logger.info("--- [CLI] Google Drive 동기화 시작 ---")
+        sync_recent_changes_to_drive(BASE_OUTPUT_PATH, run_started_at, drive_storage)
  
 if __name__ == "__main__":
     typer.run(crawl)

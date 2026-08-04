@@ -19,7 +19,7 @@ def storage():
 
 @pytest.fixture
 def adapter(storage):
-    return SqliteMarketDataAdapter(storage_port=storage, db_path="market_data.db")
+    return SqliteMarketDataAdapter(storage_port=storage, db_path_prefix="market_data")
 
 
 def test_upsert_and_get_netbuy_round_trip(adapter):
@@ -100,4 +100,43 @@ def test_data_persists_across_adapter_instances_via_storage(storage):
     result = fresh_adapter.get_netbuy(Market.KOSPI, Investor.FOREIGNER, "20260105")
 
     assert len(result) == 1
-    assert storage.get_file("market_data.db") is not None
+    assert storage.get_file("market_data_2026.db") is not None
+
+
+def test_dates_are_stored_in_separate_per_year_files(adapter, storage):
+    adapter.upsert_netbuy("20260101", [make_krx_data("20260101", ["005930"], ["삼성전자"], [1000])])
+    adapter.upsert_netbuy("20270101", [make_krx_data("20270101", ["000660"], ["SK하이닉스"], [500])])
+
+    assert storage.get_file("market_data_2026.db") is not None
+    assert storage.get_file("market_data_2027.db") is not None
+
+
+def test_get_previous_trading_date_falls_back_to_previous_year_file(adapter):
+    """연초 날짜의 직전 거래일이 작년 파일에만 있어도 정확히 찾아야 한다."""
+    adapter.upsert_netbuy("20261230", [make_krx_data("20261230", ["005930"], ["삼성전자"], [1000])])
+    adapter.upsert_netbuy("20261231", [make_krx_data("20261231", ["005930"], ["삼성전자"], [1500])])
+
+    prev = adapter.get_previous_trading_date(Market.KOSPI, Investor.FOREIGNER, "20270102")
+
+    assert prev == "20261231"
+
+
+def test_get_recent_trading_dates_fills_remainder_from_previous_year_file(adapter):
+    """올해 파일만으로 limit을 못 채우면 작년 파일에서 나머지를 채워야 한다."""
+    for ds in ["20261229", "20261230", "20261231"]:
+        adapter.upsert_netbuy(ds, [make_krx_data(ds, ["005930"], ["삼성전자"], [1000])])
+    adapter.upsert_netbuy("20270102", [make_krx_data("20270102", ["005930"], ["삼성전자"], [3000])])
+
+    recent = adapter.get_recent_trading_dates(Market.KOSPI, Investor.FOREIGNER, "20270105", limit=5)
+
+    assert recent == ["20270102", "20261231", "20261230", "20261229"]
+
+
+def test_get_recent_trading_dates_does_not_fall_back_when_year_already_full(adapter):
+    """올해 파일만으로 limit을 채웠으면 작년 파일까지 뒤져서 더 채우지 않아야 한다."""
+    for ds in ["20261231", "20270102", "20270103", "20270104"]:
+        adapter.upsert_netbuy(ds, [make_krx_data(ds, ["005930"], ["삼성전자"], [1000])])
+
+    recent = adapter.get_recent_trading_dates(Market.KOSPI, Investor.FOREIGNER, "20270105", limit=2)
+
+    assert recent == ["20270104", "20270103"]

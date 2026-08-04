@@ -33,22 +33,20 @@ class MasterWorkbookAdapter:
         file_path: str,
         sheet_name: str,
         pivot_sheet_name: str,
-        new_data: pd.DataFrame,
+        raw_data: pd.DataFrame,
         pivot_data: pd.DataFrame,
-        date_int: int,
-        sheet_exists: bool
+        date_int: int
     ) -> bool:
         """워크북을 생성하고 저장합니다.
-        
+
         Args:
             file_path (str): 파일 경로 (상대 경로).
             sheet_name (str): Raw 데이터 시트 이름.
             pivot_sheet_name (str): 피벗 시트 이름.
-            new_data (pd.DataFrame): 추가할 새 데이터.
+            raw_data (pd.DataFrame): 해당 월 전체 Raw 데이터 (DB 조회 결과).
             pivot_data (pd.DataFrame): 피벗 테이블 데이터.
             date_int (int): 기준 날짜.
-            sheet_exists (bool): Raw 시트 존재 여부.
-            
+
         Returns:
             bool: 저장 성공 여부 (모두 성공 시 True).
         """
@@ -59,10 +57,10 @@ class MasterWorkbookAdapter:
                 book = openpyxl.Workbook()
                 if 'Sheet' in book.sheetnames:
                     book.remove(book['Sheet'])
-            
-            # 2. Raw 데이터 시트 업데이트
-            if not new_data.empty:
-                self.sheet_adapter.update_raw_sheet(book, sheet_name, new_data, sheet_exists)
+
+            # 2. Raw 데이터 시트 재생성 (DB 기준 통째로 rewrite)
+            if not raw_data.empty:
+                self.sheet_adapter.rewrite_raw_sheet(book, sheet_name, raw_data)
             
             # 3. 피벗 시트 생성
             self.pivot_sheet_adapter.create_pivot_sheet(

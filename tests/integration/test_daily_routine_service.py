@@ -13,8 +13,10 @@ from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
 
+from core.domain.models import Market, Investor
 from tests.fakes.fake_storage_adapter import FakeStorageAdapter
 from tests.fakes.fake_krx_adapter import FakeKrxAdapter
+from tests.fakes.fake_market_data_store_adapter import FakeMarketDataStoreAdapter
 
 @pytest.fixture
 def fake_storage():
@@ -53,7 +55,12 @@ def fake_storage():
     return storage
 
 @pytest.fixture
-def daily_routine_service(fake_storage, fake_krx):
+def fake_market_data_store():
+    return FakeMarketDataStoreAdapter()
+
+
+@pytest.fixture
+def daily_routine_service(fake_storage, fake_krx, fake_market_data_store):
     # 1. Adapters
     save_storages = [fake_storage]
     source_storage = fake_storage
@@ -78,10 +85,11 @@ def daily_routine_service(fake_storage, fake_krx):
     fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
     master_data_service = MasterDataService()
     master_service = MasterReportService(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages,
         data_service=master_data_service,
-        workbook_adapter=master_workbook_adapter
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
     )
     
     ranking_data_service = RankingDataService(top_n=20)
@@ -94,7 +102,8 @@ def daily_routine_service(fake_storage, fake_krx):
         fetch_service=fetch_service,
         master_port=master_service,
         ranking_port=ranking_service,
-        watchlist_port=watchlist_adapter
+        watchlist_port=watchlist_adapter,
+        market_data_store=fake_market_data_store
     )
 
 
@@ -122,3 +131,65 @@ def test_daily_routine_execution_flow(daily_routine_service, fake_storage):
     # 4. 랭킹 리포트 생성 확인
     ranking_files = [f for f in saved_files if "일별수급순위정리표.xlsx" in f]
     assert len(ranking_files) >= 1
+
+
+def test_daily_routine_upserts_netbuy_into_market_data_store(daily_routine_service, fake_market_data_store):
+    """수집 단계에서 순매수 데이터가 market_data_store에 저장되는지 검증"""
+    target_date = "20250101"
+
+    daily_routine_service.execute(date_str=target_date)
+
+    stored = fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, target_date)
+    assert not stored.empty
+    assert stored.iloc[0]["stock_name"] == "삼성전자"
+
+
+def test_daily_routine_upserts_price_info_when_price_port_given(
+    fake_storage, fake_krx, fake_market_data_store
+):
+    """price_port가 주어지면 수집 단계에서 가격 스냅샷도 함께 저장되는지 검증"""
+    from core.ports.price_data_port import StockPriceInfo
+    from tests.fakes.fake_price_adapter import FakePriceAdapter
+
+    watchlist_adapter = WatchlistFileAdapter(storages=[fake_storage])
+    master_sheet_adapter = MasterSheetAdapter()
+    master_pivot_sheet_adapter = MasterPivotSheetAdapter()
+    master_workbook_adapter = MasterWorkbookAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        sheet_adapter=master_sheet_adapter,
+        pivot_sheet_adapter=master_pivot_sheet_adapter
+    )
+    ranking_report_adapter = RankingExcelAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage]
+    )
+    fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
+    master_service = MasterReportService(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        data_service=MasterDataService(),
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
+    )
+    ranking_service = RankingAnalysisService(
+        data_service=RankingDataService(top_n=20),
+        report_port=ranking_report_adapter
+    )
+    price_port = FakePriceAdapter({
+        "005930": StockPriceInfo(ticker="005930", close_price=100, high_52w=120, all_time_high=150)
+    })
+
+    service = DailyRoutineService(
+        fetch_service=fetch_service,
+        master_port=master_service,
+        ranking_port=ranking_service,
+        watchlist_port=watchlist_adapter,
+        market_data_store=fake_market_data_store,
+        price_port=price_port
+    )
+
+    service.execute(date_str="20250101")
+
+    stored_price = fake_market_data_store.get_price_info(["005930"], "20250101")
+    assert stored_price["005930"].close_price == 100

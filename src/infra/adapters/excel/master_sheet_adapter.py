@@ -70,5 +70,41 @@ class MasterSheetAdapter:
         # 컬럼 자동 너비 조정
         from infra.adapters.excel.excel_formatter import ExcelFormatter
         ExcelFormatter.apply_autofit(ws)
-        
+
         print(f"    -> [Adapter:MasterSheet] Raw 시트 업데이트 완료")
+
+    def rewrite_raw_sheet(
+        self,
+        book: Workbook,
+        sheet_name: str,
+        full_data: pd.DataFrame
+    ) -> None:
+        """Raw 데이터 시트를 DB 조회 결과로 완전히 재생성합니다 (append 아님, 통째로 교체).
+
+        DB가 SSOT가 된 이후 raw 시트는 "그때그때 다시 만들 수 있는 스냅샷"이므로,
+        해당 월 시트를 지우고 전달받은 전체 데이터로 새로 씁니다. 매 빌드마다 호출해도
+        중복 누적 없이 멱등합니다.
+
+        Args:
+            book (Workbook): openpyxl Workbook.
+            sheet_name (str): 시트 이름.
+            full_data (pd.DataFrame): 해당 월 전체 데이터 (DB 조회 결과).
+        """
+        if sheet_name in book.sheetnames:
+            data_sheet_index = book.sheetnames.index(sheet_name)
+            book.remove(book[sheet_name])
+        else:
+            data_sheet_index = max(0, len(book.sheetnames) - 1) if book.sheetnames else 0
+
+        ws = book.create_sheet(title=sheet_name, index=data_sheet_index)
+        print(f"    -> [Adapter:MasterSheet] '{sheet_name}' 시트 재생성 (DB 기준 {len(full_data)}줄)")
+
+        ws.append([])  # A1 빈 행
+        ws.append(list(full_data.columns))  # A2 헤더
+        for row in dataframe_to_rows(full_data, index=False, header=False):
+            ws.append(row)
+
+        from infra.adapters.excel.excel_formatter import ExcelFormatter
+        ExcelFormatter.apply_autofit(ws)
+
+        print(f"    -> [Adapter:MasterSheet] Raw 시트 재생성 완료")

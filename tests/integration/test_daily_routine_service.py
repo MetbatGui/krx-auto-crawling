@@ -201,11 +201,18 @@ def test_execute_auto_backfills_recent_missing_weekdays(daily_routine_service, f
     """auto_backfill=True(기본값)면 실행일 이전 최근 영업일 중 DB에 없는 날짜도 함께 수집해야 한다."""
     target_date = "20250107"  # 화요일
 
-    # 갭 후보 중 하나(20250103, 금요일)는 이미 DB에 있다고 미리 채워둠 -> 재수집 대상에서 제외돼야 함
+    # 갭 후보 중 하나(20250103, 금요일)는 4개 조합 전부 이미 DB에 있다고 미리 채워둠
+    # -> 재수집 대상에서 제외돼야 함
     df = pd.DataFrame({'종목코드': ['005930'], '종목명': ['삼성전자'], '순매수_거래대금': [1]})
     from core.domain.models import KrxData
     fake_market_data_store.upsert_netbuy(
-        "20250103", [KrxData(Market.KOSPI, Investor.FOREIGNER, "20250103", df)]
+        "20250103",
+        [
+            KrxData(Market.KOSPI, Investor.FOREIGNER, "20250103", df),
+            KrxData(Market.KOSPI, Investor.INSTITUTIONS, "20250103", df),
+            KrxData(Market.KOSDAQ, Investor.FOREIGNER, "20250103", df),
+            KrxData(Market.KOSDAQ, Investor.INSTITUTIONS, "20250103", df),
+        ]
     )
 
     daily_routine_service.execute(date_str=target_date, auto_backfill=True)
@@ -222,6 +229,25 @@ def test_execute_auto_backfills_recent_missing_weekdays(daily_routine_service, f
 
     # 갭으로 채운 날짜도 실제로 DB에 upsert 됐는지 확인
     assert not fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, "20250106").empty
+
+
+def test_execute_treats_partially_collected_date_as_still_missing(
+    daily_routine_service, fake_krx, fake_market_data_store
+):
+    """4개 조합 중 일부만 DB에 있으면(부분 수집 실패) 여전히 누락으로 보고 재수집해야 한다."""
+    from core.domain.models import KrxData
+
+    target_date = "20250107"  # 화요일
+    partial_date = "20250106"  # 월요일 - 이 날만 KOSPI 외국인만 있고 나머지 3개는 없음
+    df = pd.DataFrame({'종목코드': ['005930'], '종목명': ['삼성전자'], '순매수_거래대금': [1]})
+    fake_market_data_store.upsert_netbuy(
+        partial_date, [KrxData(Market.KOSPI, Investor.FOREIGNER, partial_date, df)]
+    )
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=True)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    assert partial_date in fetched_dates  # 일부만 있었으므로 다시 수집 대상이어야 함
 
 
 def test_execute_auto_backfill_false_only_processes_given_date(daily_routine_service, fake_krx):

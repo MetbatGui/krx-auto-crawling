@@ -28,7 +28,7 @@ from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
     drive: bool = typer.Option(False, "--drive", "-d", help="Google Drive에도 저장할지 여부"),
-    force: bool = typer.Option(False, "--force", "-f", help="이미 생성된 피벗 시트가 있더라도 강제로 덮어쓰기"),
+    force: bool = typer.Option(True, "--force/--no-force", "-f", help="이미 생성된 피벗 시트가 있더라도 강제로 덮어쓰기 (DB가 SSOT이므로 기본값 True)"),
     use_raw: bool = typer.Option(False, "--use-raw", help="이미 존재하는 로컬/원격 raw 파일을 캐시로 활용하여 웹 수집 건너뛰기"),
     dry_run: bool = typer.Option(False, "--dry-run", help="실제 저장을 수행하지 않는 모의 실행 여부")
 ):

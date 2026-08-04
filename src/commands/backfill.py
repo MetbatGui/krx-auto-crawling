@@ -35,7 +35,7 @@ def backfill(
     start: str = typer.Option(..., "--start", "-s", help="시작 날짜 (YYYYMMDD)"),
     end: str = typer.Option(None, "--end", "-e", help="종료 날짜 (YYYYMMDD, 기본값: 오늘)"),
     drive: bool = typer.Option(False, "--drive", "-d", help="Google Drive 연동 여부"),
-    force: bool = typer.Option(False, "--force", "-f", help="기존 파일 존재 여부와 관계없이 강제 실행"),
+    force: bool = typer.Option(True, "--force/--no-force", "-f", help="기존 파일 존재 여부와 관계없이 강제 실행 (DB가 SSOT이므로 기본값 True)"),
     use_raw: bool = typer.Option(False, "--use-raw", help="이미 존재하는 로컬/원격 raw 파일을 캐시로 활용하여 웹 수집 건너뛰기"),
     dry_run: bool = typer.Option(False, "--dry-run", help="실제 저장을 수행하지 않는 모의 백필 실행 여부")
 ):

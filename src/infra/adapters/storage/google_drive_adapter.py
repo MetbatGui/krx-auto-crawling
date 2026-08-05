@@ -159,34 +159,6 @@ class GoogleDriveAdapter(StoragePort):
             
         return current_parent_id
 
-    def save_dataframe_excel(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
-        """DataFrame을 Excel 파일로 저장 (업로드).
-        
-        Args:
-            df (pd.DataFrame): 저장할 DataFrame.
-            path (str): 저장 경로.
-            **kwargs: to_excel 옵션.
-            
-        Returns:
-            bool: 성공 여부.
-        """
-        if self.dry_run:
-            logger.info(f"[GoogleDrive] [Dry-run] Would upload Excel to: {path}")
-            return True
-        try:
-            # 메모리에 Excel 파일 생성
-            output = io.BytesIO()
-            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                df.to_excel(writer, **kwargs)
-            output.seek(0)
-
-            self._upload_file(output, path, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-            logger.info(f"[GoogleDrive] Excel 업로드 성공: {path}")
-            return True
-        except Exception as e:
-            logger.error(f"[GoogleDrive] Excel 업로드 실패 ({path}): {e}")
-            return False
-
     def save_dataframe_csv(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
         """DataFrame을 CSV 파일로 저장 (업로드).
         

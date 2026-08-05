@@ -45,7 +45,7 @@ def test_update_report_renders_precomputed_history_and_high_price(adapter, stora
     success = adapter.update_report(
         report_date=report_date,
         data_map=data_map,
-        common_stocks={},
+        common_stocks={"KOSPI": {"삼성전자"}},
         previous_rankings={"KOSPI_foreigner": {"삼성전자": 5}},
         streaks={"KOSPI_foreigner": {"삼성전자": 2}},
         high_price_indicators={"삼성전자": {"text": "역·신", "color": "all_time_high"}},
@@ -54,7 +54,10 @@ def test_update_report_renders_precomputed_history_and_high_price(adapter, stora
     assert success is True
 
     sheet = storage.workbooks[adapter.file_path]["0110"]
-    assert sheet["E5"].value == "삼성전자"
+    # 공통 종목(외국인/기관 동시 매수) 표시 -> (쌍) 접미사가 붙어야 함
+    assert sheet["E5"].value == "삼성전자 (쌍)"
     assert sheet["G5"].value == "역·신"
     # 스트릭 2(어제까지) + 오늘 1 = 3연속 -> 노란색 하이라이트
     assert sheet["E5"].fill.start_color.rgb == "00FFFF00"
+    # 이전 순위 5위 -> 오늘 1위 = 4계단 상승 -> 빨간 세모 + 4
+    assert str(sheet["D5"].value) == "▲4"

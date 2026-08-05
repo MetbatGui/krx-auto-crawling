@@ -55,60 +55,6 @@ class MasterDataService:
             logger.error(f"    -> [Service:MasterData] 데이터 변환 실패: {e}")
             raise
     
-    def check_duplicate_date(
-        self,
-        existing_df: pd.DataFrame,
-        date_int: int
-    ) -> bool:
-        """중복 날짜가 있는지 확인합니다.
-        
-        Args:
-            existing_df (pd.DataFrame): 기존 데이터 DataFrame.
-            date_int (int): 확인할 날짜 정수.
-            
-        Returns:
-            bool: 중복 존재 시 True, 그렇지 않으면 False.
-        """
-        if existing_df.empty:
-            return False
-        
-        # 날짜 정수를 문자열로 변환하여 비교
-        try:
-            target_date_str = str(date_int)
-            # existing_df['일자']가 문자열인지, datetime인지, 숫자인지 확인 필요
-            # 안전하게 문자열로 변환하여 비교
-            existing_dates = existing_df['일자'].astype(str).values
-            is_duplicate = target_date_str in existing_dates
-            
-            if is_duplicate:
-                logger.warning(f"    -> [Service:MasterData] {date_int} 데이터 중복 발견")
-            
-            return is_duplicate
-        except Exception:
-             return date_int in existing_df['일자'].values
-
-    def merge_data(
-        self,
-        existing_df: pd.DataFrame,
-        new_df: pd.DataFrame
-    ) -> pd.DataFrame:
-        """기존 데이터와 신규 데이터를 병합합니다.
-        
-        Args:
-            existing_df (pd.DataFrame): 기존 데이터.
-            new_df (pd.DataFrame): 신규 데이터.
-            
-        Returns:
-            pd.DataFrame: 병합된 DataFrame.
-        """
-        if existing_df.empty:
-            merged = new_df.copy()
-        else:
-            merged = pd.concat([existing_df, new_df], ignore_index=True)
-        
-        logger.info(f"    -> [Service:MasterData] 데이터 병합 완료 (총 {len(merged)}줄)")
-        return merged
-    
     def calculate_pivot(
         self, 
         data: pd.DataFrame, 

@@ -17,6 +17,8 @@ from core.services.master_report_service import MasterReportService
 from core.services.master_data_service import MasterDataService
 from core.services.ranking_analysis_service import RankingAnalysisService
 from core.services.ranking_data_service import RankingDataService
+from core.services.ranking_history_service import RankingHistoryService
+from core.services.high_price_indicator_service import HighPriceIndicatorService
 
 # Adapters
 from infra.adapters.storage import LocalStorageAdapter
@@ -25,6 +27,7 @@ from infra.adapters.naver_price_adapter import NaverPriceDataAdapter
 from infra.adapters.storage.google_drive_adapter import GoogleDriveAdapter
 from infra.adapters.watchlist_file_adapter import WatchlistFileAdapter
 from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
+from infra.adapters.market_data_store_price_view import MarketDataStorePriceView
 from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
@@ -147,11 +150,12 @@ def backfill(
     naver_price_adapter = NaverPriceDataAdapter(max_workers=10)
     ranking_report_adapter = RankingExcelAdapter(
         source_storage=source_storage,
-        target_storages=save_storages,
-        market_data_store=market_data_store
+        target_storages=save_storages
     )
     ranking_service = RankingAnalysisService(
         data_service=ranking_data_service,
+        history_service=RankingHistoryService(market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(market_data_store)),
         report_port=ranking_report_adapter
     )
 

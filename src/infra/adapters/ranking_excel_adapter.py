@@ -6,32 +6,11 @@ from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.styles import PatternFill, Alignment
 from openpyxl.cell.rich_text import TextBlock, CellRichText
 from openpyxl.cell.text import InlineFont
-from core.domain.models import Investor, Market
-from core.ports.market_data_store_port import MarketDataStorePort
-from core.ports.price_data_port import PriceDataPort, StockPriceInfo
 from core.ports.ranking_report_port import RankingReportPort
 from core.ports.storage_port import StoragePort
-from core.services.high_price_indicator_service import HighPriceIndicatorService
 from infra.adapters.excel.excel_formatter import ExcelFormatter
 from infra.adapters.excel.excel_sheet_builder import ExcelSheetBuilder
 from core.logger import logger
-
-
-class _MarketDataStorePriceView(PriceDataPort):
-    """MarketDataStorePort의 가격 스냅샷을 PriceDataPort 인터페이스로 노출하는 얇은 뷰.
-
-    HighPriceIndicatorService는 PriceDataPort만 알면 되므로, 신고가 조회 대상을
-    (네이버 등 실시간 조회) price_port에서 fetch 시점에 저장된 DB 스냅샷으로 바꾸기 위해 사용.
-    """
-
-    def __init__(self, market_data_store: MarketDataStorePort):
-        self.market_data_store = market_data_store
-
-    def get_price_info(self, ticker: str, date_str: str) -> Optional[StockPriceInfo]:
-        return self.market_data_store.get_price_info([ticker], date_str).get(ticker)
-
-    def get_bulk_price_info(self, tickers: List[str], date_str: str) -> Dict[str, StockPriceInfo]:
-        return self.market_data_store.get_price_info(tickers, date_str)
 
 
 class RankingExcelAdapter(RankingReportPort):
@@ -65,7 +44,6 @@ class RankingExcelAdapter(RankingReportPort):
         self,
         source_storage: StoragePort,
         target_storages: List[StoragePort],
-        market_data_store: MarketDataStorePort,
         template_file_path: str = None
     ):
         """RankingExcelAdapter 초기화.
@@ -73,32 +51,36 @@ class RankingExcelAdapter(RankingReportPort):
         Args:
             source_storage (StoragePort): 파일을 로드할 저장소 (예: GoogleDriveAdapter).
             target_storages (List[StoragePort]): 파일을 저장할 저장소 리스트 (예: [LocalStorageAdapter, GoogleDriveAdapter]).
-            market_data_store (MarketDataStorePort): 순매수/가격 데이터 SSOT 조회 포트.
-                이전 순위, 연속 등장 스트릭, 신고가 지표 모두 여기서 조회합니다.
             template_file_path (str): 템플릿 파일 경로 (Optional).
         """
         self.source_storage = source_storage
         self.target_storages = target_storages
-        self.market_data_store = market_data_store
         self.file_path = None # update_report 시 결정됨
         self.template_file_path = template_file_path or self.DEFAULT_TEMPLATE_PATH
 
-        self.high_price_service = HighPriceIndicatorService(_MarketDataStorePriceView(market_data_store))
-
         logger.info(f"[Adapter:RankingExcel] 초기화 완료 (템플릿: {self.template_file_path})")
-    
+
     def update_report(
         self,
         report_date: datetime.date,
         data_map: Dict[str, pd.DataFrame],
-        common_stocks: Dict[str, Set[str]]
+        common_stocks: Dict[str, Set[str]],
+        previous_rankings: Dict[str, Dict[str, int]],
+        streaks: Dict[str, Dict[str, int]],
+        high_price_indicators: Dict[str, Dict[str, Optional[str]]]
     ) -> bool:
         """순위표 리포트를 업데이트합니다.
+
+        이전 순위/연속 등장 스트릭/신고가 지표는 호출부(RankingAnalysisService)가 이미
+        계산해 전달합니다. 이 어댑터는 렌더링만 담당합니다.
 
         Args:
             report_date (datetime.date): 리포트 날짜.
             data_map (Dict[str, pd.DataFrame]): 데이터 딕셔너리.
             common_stocks (Dict[str, Set[str]]): 공통 종목 딕셔너리.
+            previous_rankings (Dict[str, Dict[str, int]]): 레이아웃 키별 이전 순위.
+            streaks (Dict[str, Dict[str, int]]): 레이아웃 키별 어제까지의 연속 등장 횟수.
+            high_price_indicators (Dict[str, Dict[str, Optional[str]]]): 종목명별 신고가 지표.
 
         Returns:
             bool: 성공 여부.
@@ -106,22 +88,11 @@ class RankingExcelAdapter(RankingReportPort):
         # 동적 파일 경로 설정 ({Year}년/일별수급정리표/{Year}일별수급순위정리표.xlsx)
         year = report_date.year
         self.file_path = f"{year}년/일별수급정리표/{year}일별수급순위정리표.xlsx"
-        
+
         book = self._load_workbook()
         if not book:
             return False
-        
-        # 이전 순위 파싱 (DB에서 실제 존재하는 직전 거래일 조회 - 갭이 있어도 정확함)
-        previous_rankings = self._parse_previous_rankings(report_date)
 
-        # 신고가 지표 분석
-        ticker_map = self._create_ticker_map(data_map)
-        date_str = report_date.strftime('%Y%m%d')
-        high_price_indicators = self.high_price_service.analyze_high_price_indicators(ticker_map, date_str)
-
-        # 연속 등장 분석 (DB에서 실제 존재하는 최근 거래일만 조회 - 갭이 있어도 정확함)
-        streaks = self._analyze_consecutive_streaks(report_date)
-        
         new_sheet = self._create_new_sheet(book, report_date)
         if not new_sheet:
             return False
@@ -197,113 +168,6 @@ class RankingExcelAdapter(RankingReportPort):
             
         return book
 
-    @staticmethod
-    def _investor_from_key(key: str) -> Investor:
-        """LAYOUT_MAP 키('KOSPI_foreigner' 등)에서 Investor를 추출합니다."""
-        return Investor(key.split('_', 1)[1])
-
-    def _analyze_consecutive_streaks(self, report_date: datetime.date) -> Dict[str, Dict[str, int]]:
-        """DB에 실제로 존재하는 최근 거래일만 조회하여 연속 등장 횟수를 계산합니다.
-
-        갭(휴장/수집 누락 등)이 있어도 존재하는 거래일만 카운트하므로 며칠 쉬어도
-        연속으로 오카운트되지 않습니다.
-        """
-        streaks = {}
-        date_str = report_date.strftime('%Y%m%d')
-
-        for key, layout in self.LAYOUT_MAP.items():
-            market = Market(layout['market'])
-            investor = self._investor_from_key(key)
-
-            # 최근 5거래일이면 충분 (5+가 최대 등급이므로)
-            recent_dates = self.market_data_store.get_recent_trading_dates(
-                market, investor, date_str, limit=5
-            )
-
-            if not recent_dates:
-                streaks[key] = {}
-                continue
-
-            # history_dfs[0] = 직전 거래일, [1] = 그 이전 거래일...
-            history_dfs = [
-                set(self.market_data_store.get_netbuy(market, investor, d)['stock_name'])
-                for d in recent_dates
-            ]
-
-            # "오늘 만약 A가 등장한다면, 직전 거래일에도 A가 있었는가? 그 이전에도?"를 미리 카운트.
-            potential_streaks = {}
-            previous_stocks = history_dfs[0]
-            for stock in previous_stocks:
-                count = 1  # 직전 거래일에 등장했으므로 최소 1 (오늘 등장시 2가 됨)
-                for past_stocks in history_dfs[1:]:
-                    if stock in past_stocks:
-                        count += 1
-                    else:
-                        break  # 연속 끊김
-                potential_streaks[stock] = count
-
-            streaks[key] = potential_streaks
-
-        return streaks
-
-    def _parse_previous_rankings(self, report_date: datetime.date) -> Dict[str, Dict[str, int]]:
-        """DB에서 실제로 존재하는 직전 거래일을 조회하여 이전 순위를 계산합니다.
-
-        갭이 있어도(예: 20260105, 20260110만 존재) 존재하지 않는 날짜(20260109)가 아니라
-        실제 존재하는 날짜(20260105)를 직전 거래일로 사용합니다.
-        """
-        rankings = {}
-        date_str = report_date.strftime('%Y%m%d')
-
-        for key, layout in self.LAYOUT_MAP.items():
-            market = Market(layout['market'])
-            investor = self._investor_from_key(key)
-
-            prev_date = self.market_data_store.get_previous_trading_date(market, investor, date_str)
-            if not prev_date:
-                rankings[key] = {}
-                continue
-
-            prev_df = self.market_data_store.get_netbuy(market, investor, prev_date)
-            rankings[key] = {
-                row['stock_name']: int(row['rank']) for _, row in prev_df.iterrows()
-            }
-
-        return rankings
-    
-    def _create_ticker_map(self, data_map: Dict[str, pd.DataFrame]) -> Dict[str, str]:
-        """데이터맵에서 종목명-종목코드 매핑을 생성합니다.
-        
-        Args:
-            data_map (Dict[str, pd.DataFrame]): 데이터 딕셔너리 (종목코드 컬럼 포함).
-            
-        Returns:
-            Dict[str, str]: 종목명 -> 종목코드 매핑.
-        """
-        ticker_map = {}
-        
-        for key, df in data_map.items():
-            if df is None or df.empty:
-                continue
-            
-            # DataFrame에 종목코드와 종목명 컬럼이 있는지 확인
-            if '종목코드' in df.columns and '종목명' in df.columns:
-                for _, row in df.iterrows():
-                    stock_name = row['종목명']
-                    ticker = row['종목코드']
-                    
-                    if stock_name and ticker:
-                        # 종목코드가 숫자로 들어오는 경우 6자리 문자열로 변환 (예: 5930 -> "005930")
-                        if isinstance(ticker, (int, float)):
-                            ticker = f"{int(ticker):06d}"
-                        else:
-                            ticker = str(ticker).strip().zfill(6)
-                            
-                        ticker_map[stock_name] = ticker
-        
-        logger.info(f"[Adapter:RankingExcel] 종목코드 매핑 생성 완료 ({len(ticker_map)}개)")
-        return ticker_map
-    
     def _create_new_sheet(self, book: Workbook, report_date: datetime.date) -> Worksheet | None:
         """새로운 시트를 생성합니다 (템플릿 시트 복제)."""
         try:

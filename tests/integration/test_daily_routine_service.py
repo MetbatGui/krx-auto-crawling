@@ -6,7 +6,10 @@ from core.services.master_report_service import MasterReportService
 from core.services.master_data_service import MasterDataService
 from core.services.ranking_analysis_service import RankingAnalysisService
 from core.services.ranking_data_service import RankingDataService
+from core.services.ranking_history_service import RankingHistoryService
+from core.services.high_price_indicator_service import HighPriceIndicatorService
 
+from infra.adapters.market_data_store_price_view import MarketDataStorePriceView
 from infra.adapters.watchlist_file_adapter import WatchlistFileAdapter
 from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
 from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
@@ -78,8 +81,7 @@ def daily_routine_service(fake_storage, fake_krx, fake_market_data_store):
     
     ranking_report_adapter = RankingExcelAdapter(
         source_storage=source_storage,
-        target_storages=save_storages,
-        market_data_store=fake_market_data_store
+        target_storages=save_storages
     )
 
     # 2. Services
@@ -92,10 +94,12 @@ def daily_routine_service(fake_storage, fake_krx, fake_market_data_store):
         workbook_adapter=master_workbook_adapter,
         market_data_store=fake_market_data_store
     )
-    
+
     ranking_data_service = RankingDataService(top_n=20)
     ranking_service = RankingAnalysisService(
         data_service=ranking_data_service,
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
         report_port=ranking_report_adapter
     )
     
@@ -163,8 +167,7 @@ def test_daily_routine_upserts_price_info_when_price_port_given(
     )
     ranking_report_adapter = RankingExcelAdapter(
         source_storage=fake_storage,
-        target_storages=[fake_storage],
-        market_data_store=fake_market_data_store
+        target_storages=[fake_storage]
     )
     fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
     master_service = MasterReportService(
@@ -176,6 +179,8 @@ def test_daily_routine_upserts_price_info_when_price_port_given(
     )
     ranking_service = RankingAnalysisService(
         data_service=RankingDataService(top_n=20),
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
         report_port=ranking_report_adapter
     )
     price_port = FakePriceAdapter({

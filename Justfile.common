@@ -29,6 +29,18 @@ run +args:
 clean:
     {{docker_compose}} -f docker/docker-compose.yml down
 
+# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (스케줄: docker/crontab)
+cron-up:
+    {{docker_compose}} -f docker/docker-compose.yml up -d --build netbuy-cron
+
+# cron 서비스 로그 팔로우
+cron-logs:
+    {{docker_compose}} -f docker/docker-compose.yml logs -f netbuy-cron
+
+# cron 서비스 중지
+cron-down:
+    {{docker_compose}} -f docker/docker-compose.yml stop netbuy-cron
+
 # just crawl이 --rm 없이 남긴 종료된 run 컨테이너들을 정리 (이 프로젝트 이미지 기준만)
 clean-runs:
     docker container prune -f --filter "label=com.docker.compose.project=docker"

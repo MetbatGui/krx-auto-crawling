@@ -11,4 +11,19 @@ services:
     env_file:
       - ../.env
     # Keep container running for debugging if needed, or just run commands
-    # command: tail -f /dev/null 
+    # command: tail -f /dev/null
+
+  # 컨테이너 내장 cron으로 crawl을 주기 실행 (스케줄은 docker/crontab 참고).
+  # cron 데몬 기동에 root 권한이 필요해 user를 root로 오버라이드함.
+  netbuy-cron:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    entrypoint: ["/app/docker/cron-entrypoint.sh"]
+    user: root
+    restart: unless-stopped
+    volumes:
+      - ../output:/app/output
+      - ../secrets:/app/secrets
+    env_file:
+      - ../.env

@@ -1,0 +1,3 @@
+# 평일(월~금) 15:45 KST에 crawl 실행. 시간/요일은 필요에 맞게 수정.
+45 15 * * 1-5 nonroot /app/docker/run-crawl.sh >> /proc/1/fd/1 2>&1
+

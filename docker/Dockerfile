@@ -27,6 +27,16 @@ COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
+# Cron (컨테이너 내장 스케줄러 - 호스트에 별도 스케줄러가 없는 서버 배포용)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cron tzdata \
+    && rm -rf /var/lib/apt/lists/*
+ENV TZ=Asia/Seoul
+
+COPY docker/crontab /etc/cron.d/netbuy-cron
+RUN chmod 0644 /etc/cron.d/netbuy-cron \
+    && chmod +x /app/docker/run-crawl.sh /app/docker/cron-entrypoint.sh
+
 # Change ownership of the app directory
 RUN chown -R nonroot:nonroot /app
 

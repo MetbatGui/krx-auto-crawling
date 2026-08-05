@@ -1,31 +1,11 @@
 import typer
 import datetime
 from dotenv import load_dotenv
-import os
 from core.logger import logger
 
-# Services
-from core.services.daily_routine_service import DailyRoutineService
-from core.services.krx_fetch_service import KrxFetchService
-from core.services.master_report_service import MasterReportService
-from core.services.master_data_service import MasterDataService
-from core.services.ranking_analysis_service import RankingAnalysisService
-from core.services.ranking_data_service import RankingDataService
-from core.services.ranking_history_service import RankingHistoryService
-from core.services.high_price_indicator_service import HighPriceIndicatorService
-
-# Adapters
+import config
+from commands.composition import build_routine_service, resolve_drive_storage
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.native_krx_adapter import NativeKrxAdapter
-from infra.adapters.naver_price_adapter import NaverPriceDataAdapter
-from infra.adapters.storage.google_drive_adapter import GoogleDriveAdapter
-from infra.adapters.watchlist_file_adapter import WatchlistFileAdapter
-from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
-from infra.adapters.market_data_store_price_view import MarketDataStorePriceView
-from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
-from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
-from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
-from infra.adapters.db.sqlite_market_data_adapter import SqliteMarketDataAdapter
 from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 
 def crawl(
@@ -52,13 +32,10 @@ def crawl(
         use_raw (bool): 기존 raw 파일 캐시 활용 여부.
         dry_run (bool): 모의 실행 여부.
     """
-    # 1. 환경 변수 로드
     load_dotenv()
-    
-    # 2. 날짜 처리
+
     if date:
         target_date = date
-        # 간단한 날짜 형식 검증
         if len(target_date) != 8 or not target_date.isdigit():
             logger.error(f"[CLI] 잘못된 날짜 형식입니다: {target_date}. YYYYMMDD 형식을 사용해주세요.")
             typer.echo(f"[CLI] 잘못된 날짜 형식입니다: {target_date}. YYYYMMDD 형식을 사용해주세요.", err=True)
@@ -66,106 +43,25 @@ def crawl(
     else:
         target_date = datetime.date.today().strftime('%Y%m%d')
 
-    # 3. 기본 경로 및 설정
-    BASE_OUTPUT_PATH = "output"
-    TOKEN_FILE = "secrets/token.json"
-    CLIENT_SECRET_FILE = "secrets/client_secret.json"
-    
-    # 4. StoragePort 인스턴스 생성
-    local_storage = LocalStorageAdapter(base_path=BASE_OUTPUT_PATH, dry_run=dry_run)
-    
-    save_storages = [local_storage]
-    source_storage = local_storage
+    local_storage = LocalStorageAdapter(base_path=config.BASE_OUTPUT_PATH, dry_run=dry_run)
 
     if dry_run:
         logger.info("--- [CLI] Running in Dry-run Mode (No files will be written) ---")
 
-    # Drive 사용 시에도 처리 중에는 로컬 저장소만 읽고 쓴다(source_storage/save_storages는
-    # local_storage 그대로) - DB/워크북을 메서드 호출마다 Drive와 왕복하면 느리기 때문.
-    # Drive는 실행이 끝난 뒤 변경된 파일만 한 번에 동기화하는 대상으로만 쓴다.
-    drive_storage = None
-    if drive:
-        root_folder_id = os.getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
-        try:
-            if os.path.exists(TOKEN_FILE):
-                logger.info(f"[CLI] Google Drive 인증 (OAuth Token) 사용 ({TOKEN_FILE})")
-                drive_storage = GoogleDriveAdapter(
-                    token_file=TOKEN_FILE,
-                    root_folder_id=root_folder_id,
-                    client_secret_file=CLIENT_SECRET_FILE if os.path.exists(CLIENT_SECRET_FILE) else None,
-                    dry_run=dry_run
-                )
-                logger.info("--- [CLI] Storage Mode: Local(처리) + Drive(종료 후 동기화) ---")
-            else:
-                logger.error(f"[CLI] Google Drive 토큰 파일 없음 ({TOKEN_FILE})")
-                logger.error("`netbuy auth` 명령어를 실행하여 인증을 먼저 진행해주세요.")
-                raise typer.Exit(code=1)
+    # Drive 사용 시에도 처리 중에는 로컬 저장소만 읽고 쓴다 - DB/워크북을 메서드 호출마다
+    # Drive와 왕복하면 느리기 때문. Drive는 실행이 끝난 뒤 변경된 파일만 한 번에
+    # 동기화하는 대상으로만 쓴다.
+    drive_storage = resolve_drive_storage(drive, dry_run)
+    if not drive:
+        logger.info("--- [CLI] Storage Mode: Local Only ---")
 
-        except Exception as e:
-            logger.error(f"[CLI] Google Drive 초기화 실패: {e}")
-            raise typer.Exit(code=1)
-
-    else:
-        # Local Mode (Default)
-        logger.info(f"--- [CLI] Storage Mode: Local Only ---")
-    
-    # 5. 어댑터(Adapters) 인스턴스 생성 및 의존성 주입
-    # (Infra Layer)
-    unified_krx_adapter = NativeKrxAdapter()
-
-    watchlist_adapter = WatchlistFileAdapter(storages=save_storages)
-    market_data_store = SqliteMarketDataAdapter(storage_port=source_storage)
-
-    # Master 관련 어댑터들
-    master_sheet_adapter = MasterSheetAdapter()
-    master_pivot_sheet_adapter = MasterPivotSheetAdapter()
-    master_workbook_adapter = MasterWorkbookAdapter(
-        source_storage=source_storage,
-        target_storages=save_storages,
-        sheet_adapter=master_sheet_adapter,
-        pivot_sheet_adapter=master_pivot_sheet_adapter
+    routine_service = build_routine_service(
+        source_storage=local_storage,
+        save_storages=[local_storage],
+        use_raw=use_raw,
+        dry_run=dry_run
     )
 
-    # 6. 서비스(Services) 인스턴스 생성 및 의존성 주입
-    # (Core Layer)
-    fetch_service = KrxFetchService(
-        krx_port=unified_krx_adapter,
-        storage_port=source_storage,
-        use_raw=use_raw
-    )
-    master_data_service = MasterDataService()
-    master_service = MasterReportService(
-        source_storage=source_storage,
-        target_storages=save_storages,
-        data_service=master_data_service,
-        workbook_adapter=master_workbook_adapter,
-        market_data_store=market_data_store
-    )
-
-    # Ranking 서비스 조립 (헥사고날 아키텍처)
-    ranking_data_service = RankingDataService(top_n=30)
-    naver_price_adapter = NaverPriceDataAdapter(max_workers=10)
-    ranking_report_adapter = RankingExcelAdapter(
-        source_storage=source_storage,
-        target_storages=save_storages
-    )
-    ranking_service = RankingAnalysisService(
-        data_service=ranking_data_service,
-        history_service=RankingHistoryService(market_data_store),
-        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(market_data_store)),
-        report_port=ranking_report_adapter
-    )
-
-    routine_service = DailyRoutineService(
-        fetch_service=fetch_service,
-        master_port=master_service,
-        ranking_port=ranking_service,
-        watchlist_port=watchlist_adapter,
-        market_data_store=market_data_store,
-        price_port=naver_price_adapter
-    )
-
-    # 7. 메인 루틴 실행
     run_started_at = datetime.datetime.now() - datetime.timedelta(seconds=2)
     try:
         routine_service.execute(date_str=target_date, force=force)
@@ -173,10 +69,10 @@ def crawl(
         logger.error(f"[CLI] [Critical] Critical Error during execution: {e}")
         raise typer.Exit(code=1)
 
-    # 8. Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
+    # Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
     if drive_storage:
         logger.info("--- [CLI] Google Drive 동기화 시작 ---")
-        sync_recent_changes_to_drive(BASE_OUTPUT_PATH, run_started_at, drive_storage)
- 
+        sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+
 if __name__ == "__main__":
     typer.run(crawl)

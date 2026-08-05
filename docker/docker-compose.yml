@@ -27,3 +27,11 @@ services:
       - ../secrets:/app/secrets
     env_file:
       - ../.env
+    # 반영구 운영 대비 - json-file 드라이버는 기본적으로 로그 크기 제한이 없어
+    # 계속 커짐. 파이썬 쪽 로그(output/logs/app.log)는 이미 로테이션되고 있으니
+    # 여기서 막는 건 순수 컨테이너 stdout(cron 출력) 캡처분.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

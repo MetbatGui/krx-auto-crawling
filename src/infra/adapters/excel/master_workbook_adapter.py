@@ -8,13 +8,14 @@ import openpyxl
 from openpyxl.workbook.workbook import Workbook
 from typing import Optional, List
 
+from core.ports.master_report_port import MasterReportPort
 from core.ports.storage_port import StoragePort
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
 from core.logger import logger
 
 
-class MasterWorkbookAdapter:
+class MasterWorkbookAdapter(MasterReportPort):
     """마스터 리포트 워크북 조립 및 저장 전용 어댑터"""
     
     def __init__(

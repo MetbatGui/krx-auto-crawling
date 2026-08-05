@@ -11,9 +11,9 @@ from pathlib import Path
 
 from core.ports.storage_port import StoragePort
 from core.ports.market_data_store_port import MarketDataStorePort
+from core.ports.master_report_port import MasterReportPort
 from core.domain.models import Investor, KrxData, Market
 from core.services.master_data_service import MasterDataService
-from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from core.logger import logger
 
 
@@ -25,7 +25,7 @@ class MasterReportService:
     Attributes:
         storage (StoragePort): 파일 저장/로드 포트.
         data_service (MasterDataService): 데이터 처리 서비스.
-        workbook_adapter (MasterWorkbookAdapter): 워크북 어댑터.
+        workbook_adapter (MasterReportPort): 마스터 리포트 생성 포트.
         market_data_store (MarketDataStorePort): 순매수 데이터 SSOT 조회 포트.
         file_map (Dict[str, str]): 리포트 키와 파일명 매핑.
     """
@@ -35,7 +35,7 @@ class MasterReportService:
         source_storage: StoragePort,
         target_storages: List[StoragePort],
         data_service: MasterDataService,
-        workbook_adapter: MasterWorkbookAdapter,
+        workbook_adapter: MasterReportPort,
         market_data_store: MarketDataStorePort
     ):
         """MasterReportService 초기화.
@@ -44,7 +44,7 @@ class MasterReportService:
             source_storage (StoragePort): 데이터 로드용 저장소 (예: LocalStorageAdapter).
             target_storages (List[StoragePort]): 데이터 저장용 저장소 리스트 (예: [LocalStorage, GoogleDrive]).
             data_service (MasterDataService): 데이터 처리 서비스.
-            workbook_adapter (MasterWorkbookAdapter): 워크북 어댑터.
+            workbook_adapter (MasterReportPort): 마스터 리포트 생성 포트.
             market_data_store (MarketDataStorePort): 순매수 데이터 SSOT 조회 포트.
         """
         self.source_storage = source_storage

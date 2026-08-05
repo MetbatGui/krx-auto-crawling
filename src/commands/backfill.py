@@ -7,9 +7,10 @@ from core.logger import logger
 
 import config
 from commands.composition import build_routine_service, resolve_drive_storage
+from core.ports.market_data_store_port import MarketDataStorePort
+from core.services.collection_status import is_date_missing
 from infra.adapters.storage import LocalStorageAdapter
 from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
-from core.ports.storage_port import StoragePort
 
 # 백필 시 날짜 사이에 두는 지연 시간(초). 단기간에 여러 영업일을 연속으로 웹 수집할 때
 # KRX 서버에 몰아치는 요청으로 인한 차단 위험을 완화하기 위함.
@@ -17,34 +18,25 @@ BACKFILL_DATE_DELAY_SECONDS = 2.0
 
 
 def _scan_target_dates(
-    source_storage: StoragePort,
+    market_data_store: MarketDataStorePort,
     start_date: datetime.date,
     end_date: datetime.date,
     force: bool
 ) -> List[str]:
     """--start~--end 범위에서 수집이 필요한 평일 날짜 목록을 뽑습니다.
 
-    '관심종목' 폴더의 누적상위종목 파일 존재 여부로 이미 완료된 날짜를 판단합니다
-    (force=True면 완료 여부와 무관하게 범위 내 평일을 모두 대상으로 삼습니다).
+    DB(SSOT)를 직접 조회해 이미 완료된 날짜를 판단합니다(force=True면 완료
+    여부와 무관하게 범위 내 평일을 모두 대상으로 삼습니다). DailyRoutineService의
+    자동 백필 갭 감지와 동일한 판정 기준(collection_status.is_date_missing)을
+    씁니다 - 예전에는 관심종목 CSV 파일 존재 여부로 따로 판단해 DB와 기준이
+    어긋날 수 있었습니다.
     """
-    completed_dates = set()
-    for year in range(start_date.year, end_date.year + 1):
-        watchlist_dir = f"{year}년/관심종목"
-        for f in source_storage.list_files(watchlist_dir):
-            # 패턴: YYYYMMDD_누적상위종목.csv
-            if "_누적상위종목.csv" in f:
-                date_part = f.split("_")[0]
-                if len(date_part) == 8 and date_part.isdigit():
-                    completed_dates.add(date_part)
-
-    logger.info(f"[CLI:Backfill] 스캔 완료: {len(completed_dates)}개 날짜 수집 확인됨")
-
     target_dates = []
     curr = start_date
     while curr <= end_date:
         if curr.weekday() < 5:
             ds = curr.strftime("%Y%m%d")
-            if force or (ds not in completed_dates):
+            if force or is_date_missing(market_data_store, ds):
                 target_dates.append(ds)
         curr += datetime.timedelta(days=1)
 
@@ -61,7 +53,7 @@ def backfill(
 ):
     """기간 백필: --start~--end 범위를 사람이 직접 지정해 누락 데이터를 수집합니다.
 
-    '관심종목' 폴더의 누적상위종목 파일 존재 여부를 기준으로 누락분을 판단합니다.
+    DB(SSOT)를 직접 조회해 누락분을 판단합니다.
 
     `crawl` 명령이 매번 자동으로 수행하는 "최근 영업일 갭 백필"과는 별개입니다 - 그쪽은
     크론이 며칠 못 돈 경우를 스스로 따라잡기 위한 짧은 자동 스윕이고, 이 명령은 임의의
@@ -81,19 +73,19 @@ def backfill(
 
     drive_storage = resolve_drive_storage(drive, dry_run)
 
-    target_dates = _scan_target_dates(local_storage, start_date, end_date, force)
-    if not target_dates:
-        logger.info("[CLI:Backfill] 수집할 누락 데이터가 없습니다. 종료합니다.")
-        return
-
-    logger.info(f"[CLI:Backfill] 총 {len(target_dates)}개 영업일 누락 발견: {target_dates}")
-
     routine_service = build_routine_service(
         source_storage=local_storage,
         save_storages=[local_storage],
         use_raw=use_raw,
         dry_run=dry_run
     )
+
+    target_dates = _scan_target_dates(routine_service.market_data_store, start_date, end_date, force)
+    if not target_dates:
+        logger.info("[CLI:Backfill] 수집할 누락 데이터가 없습니다. 종료합니다.")
+        return
+
+    logger.info(f"[CLI:Backfill] 총 {len(target_dates)}개 영업일 누락 발견: {target_dates}")
 
     success_count = 0
     fail_count = 0

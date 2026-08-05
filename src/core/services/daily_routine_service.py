@@ -1,6 +1,7 @@
 import datetime
 from typing import Dict, List, Optional
-from core.domain.models import Investor, KrxData, Market
+from core.domain.models import KrxData
+from core.services.collection_status import is_date_missing
 from core.services.krx_fetch_service import KrxFetchService
 from core.services.master_report_service import MasterReportService
 from core.services.ranking_analysis_service import RankingAnalysisService
@@ -103,28 +104,10 @@ class DailyRoutineService:
             cursor -= datetime.timedelta(days=1)
         candidates.reverse()
 
-        missing = [d for d in candidates if self._is_missing(d)]
+        missing = [d for d in candidates if is_date_missing(self.market_data_store, d)]
         if missing:
             logger.info(f"[DailyRoutineService] 자동 백필 대상 감지: {missing}")
         return missing
-
-    _ALL_COMBOS = [
-        (Market.KOSPI, Investor.FOREIGNER),
-        (Market.KOSPI, Investor.INSTITUTIONS),
-        (Market.KOSDAQ, Investor.FOREIGNER),
-        (Market.KOSDAQ, Investor.INSTITUTIONS),
-    ]
-
-    def _is_missing(self, date_str: str) -> bool:
-        """해당 날짜의 데이터가 DB에 없는지 확인합니다.
-
-        4개 조합(시장×투자자) 중 하나라도 비어있으면 누락으로 취급합니다. 조회는
-        로컬 SQLite 파일 읽기라 KRX 웹 요청과 달리 지연(sleep) 없이 4번 불러도 됩니다.
-        """
-        return any(
-            self.market_data_store.get_netbuy(market, investor, date_str).empty
-            for market, investor in self._ALL_COMBOS
-        )
 
     def _fetch(self, date_str: str) -> List[KrxData]:
         """데이터를 수집하고 SSOT(market_data_store)에 저장합니다."""

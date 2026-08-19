@@ -192,9 +192,9 @@ Compose가 프로젝트 이름을 **폴더 이름("docker")으로 추론**합니
 채 정상 동작하는 것처럼 보이는" 상태가 됩니다.
 
 `ceiling-tracker`가 이 로거를 그대로 이식하는 과정에서 코드 리뷰로 발견해 고쳤습니다(except 블록에서
-`console_handler.setLevel(...)` 호출 제거, 경고 로그만 남김). **이 프로젝트의 `src/core/logger.py`에는
-아직 원본 버그가 남아있습니다** — nonroot 컨테이너가 마운트된 `output/` 디렉터리에 쓰기 권한이 없는
-상황이 생기면 그 순간부터 이 크론잡의 콘솔 로그(`docker logs`로 보는 것)가 INFO 레벨을 전부 잃습니다.
+`console_handler.setLevel(...)` 호출 제거, 경고 로그만 남김). **이 프로젝트의 `src/core/logger.py`도
+동일하게 수정 완료**(2026-08-19, `netbuy-cron` 재빌드/재기동까지 반영) — nonroot 컨테이너가 마운트된
+`output/` 디렉터리에 쓰기 권한이 없는 상황이 생겨도 콘솔 로그(`docker logs`)가 INFO 레벨을 계속 유지함.
 
 **교훈:**
 > 로깅 설정의 "폴백 실패 처리" 코드는 그 자체로 버그가 숨기 좋은 자리입니다. 파일 핸들러 실패

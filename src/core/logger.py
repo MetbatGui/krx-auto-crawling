@@ -43,7 +43,6 @@ def setup_logger(name: str = "krx_netbuy") -> logging.Logger:
         logger.addHandler(file_handler)
     except Exception as e:
         # 파일 시스템 권한 등의 이유로 파일 로그 실패 시 콘솔 경고 출력
-        console_handler.setLevel(logging.WARNING)
         logger.warning(f"Failed to setup file logging: {e}")
 
     return logger

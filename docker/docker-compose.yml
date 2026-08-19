@@ -1,3 +1,9 @@
+# docker-compose.yml이 docker/ 폴더 안에 있으면 Compose가 프로젝트 이름을 폴더명
+# "docker"로 추론한다. 다른 프로젝트도 같은 구조를 쓰면 이름이 충돌해 `docker compose
+# down`이 서로의 컨테이너를 orphan으로 오인해 지울 수 있으므로 명시적으로 지정한다.
+# (실제로 ceiling-tracker 작업 중 이 프로젝트의 netbuy-cron이 이 문제로 삭제된 적 있음.)
+name: krx-auto-crawling
+
 services:
   netbuy:
     build:
@@ -16,6 +22,7 @@ services:
   # 컨테이너 내장 cron으로 crawl을 주기 실행 (스케줄은 docker/crontab 참고).
   # cron 데몬 기동에 root 권한이 필요해 user를 root로 오버라이드함.
   netbuy-cron:
+    container_name: krx-netbuy-crawler
     build:
       context: ..
       dockerfile: docker/Dockerfile

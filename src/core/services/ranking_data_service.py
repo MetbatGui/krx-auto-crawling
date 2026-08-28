@@ -2,6 +2,7 @@
 
 import pandas as pd
 from typing import Dict, Set, List
+from core.logger import logger
 
 
 class RankingDataService:
@@ -51,14 +52,14 @@ class RankingDataService:
         institutions_df = data_map.get(f"{market}_institutions")
         
         if foreigner_df is None or institutions_df is None:
-            print(f"    -> [DataService:Ranking] {market} 데이터 부족")
+            logger.warning(f"    -> [DataService:Ranking] {market} 데이터 부족")
             return set()
-        
+
         top_foreigner = set(foreigner_df.head(self.top_n)['종목명'])
         top_institutions = set(institutions_df.head(self.top_n)['종목명'])
-        
+
         common = top_foreigner & top_institutions
-        print(f"    -> [DataService:Ranking] {market} 공통 종목 ({len(common)}개): {common}")
+        logger.info(f"    -> [DataService:Ranking] {market} 공통 종목 ({len(common)}개): {common}")
         
         return common
     
@@ -72,6 +73,6 @@ class RankingDataService:
             bool: 유효성 검증 결과.
         """
         if not data_list:
-            print("[DataService:Ranking] [Warn] 데이터가 없습니다")
+            logger.warning("[DataService:Ranking] 데이터가 없습니다")
             return False
         return True

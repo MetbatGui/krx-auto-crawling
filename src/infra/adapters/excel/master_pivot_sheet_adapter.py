@@ -8,6 +8,7 @@ import openpyxl
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.utils.dataframe import dataframe_to_rows
 from openpyxl.styles import Font, PatternFill
+from core.logger import logger
 
 
 class MasterPivotSheetAdapter:
@@ -41,7 +42,7 @@ class MasterPivotSheetAdapter:
             data_sheet_index = 0
         
         pivot_ws = book.create_sheet(title=pivot_sheet_name, index=data_sheet_index)
-        print(f"    -> [Adapter:MasterPivotSheet] '{pivot_sheet_name}' 피벗 시트 생성")
+        logger.info(f"    -> [Adapter:MasterPivotSheet] '{pivot_sheet_name}' 피벗 시트 생성")
         
         # 서식 정의
         header_fill = PatternFill(start_color="DDEBF7", end_color="DDEBF7", fill_type="solid")
@@ -73,9 +74,9 @@ class MasterPivotSheetAdapter:
             from infra.adapters.excel.excel_formatter import ExcelFormatter
             ExcelFormatter.apply_autofit(pivot_ws)
             
-            print(f"    -> [Adapter:MasterPivotSheet] 피벗 시트 서식 적용 완료")
+            logger.info("    -> [Adapter:MasterPivotSheet] 피벗 시트 서식 적용 완료")
         else:
-            print(f"    -> [Adapter:MasterPivotSheet] [Warn] 빈 피벗 시트 생성")
+            logger.warning("    -> [Adapter:MasterPivotSheet] 빈 피벗 시트 생성")
     
     def _apply_header_format(self, ws, max_col, header_fill):
         """헤더 배경색 및 날짜 포맷 적용"""
@@ -121,9 +122,9 @@ class MasterPivotSheetAdapter:
             top_5_map = {stock: fill for stock, fill in zip(top_5_series.index, top_5_fills)}
             
             if top_5_map:
-                print(f"    -> [Adapter:MasterPivotSheet] 당일 Top {len(top_5_map)} 배경색 적용")
+                logger.info(f"    -> [Adapter:MasterPivotSheet] 당일 Top {len(top_5_map)} 배경색 적용")
                 for row in ws.iter_rows(min_row=data_start_row, max_row=ws.max_row, min_col=1, max_col=target_col):
                     if row[0].value in top_5_map:
                         row[target_col - 1].fill = top_5_map[row[0].value]
         except Exception as e:
-            print(f"    -> [Adapter:MasterPivotSheet] [Warn] 배경색 적용 건너뜀: {e}")
+            logger.warning(f"    -> [Adapter:MasterPivotSheet] 배경색 적용 건너뜀: {e}")

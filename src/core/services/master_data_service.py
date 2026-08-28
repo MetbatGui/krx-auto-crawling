@@ -5,6 +5,7 @@
 """
 import pandas as pd
 from typing import List
+from core.logger import logger
 
 
 class MasterDataService:
@@ -47,66 +48,12 @@ class MasterDataService:
                 [self.excel_columns]
             )
             
-            print(f"    -> [Service:MasterData] 데이터 변환 완료 ({len(formatted_df)}개 종목)")
+            logger.info(f"    -> [Service:MasterData] 데이터 변환 완료 ({len(formatted_df)}개 종목)")
             return formatted_df
-            
-        except Exception as e:
-            print(f"    -> [Service:MasterData] [Error] 데이터 변환 실패: {e}")
-            raise
-    
-    def check_duplicate_date(
-        self,
-        existing_df: pd.DataFrame,
-        date_int: int
-    ) -> bool:
-        """중복 날짜가 있는지 확인합니다.
-        
-        Args:
-            existing_df (pd.DataFrame): 기존 데이터 DataFrame.
-            date_int (int): 확인할 날짜 정수.
-            
-        Returns:
-            bool: 중복 존재 시 True, 그렇지 않으면 False.
-        """
-        if existing_df.empty:
-            return False
-        
-        # 날짜 정수를 문자열로 변환하여 비교
-        try:
-            target_date_str = str(date_int)
-            # existing_df['일자']가 문자열인지, datetime인지, 숫자인지 확인 필요
-            # 안전하게 문자열로 변환하여 비교
-            existing_dates = existing_df['일자'].astype(str).values
-            is_duplicate = target_date_str in existing_dates
-            
-            if is_duplicate:
-                print(f"    -> [Service:MasterData] [Warn] {date_int} 데이터 중복 발견")
-            
-            return is_duplicate
-        except Exception:
-             return date_int in existing_df['일자'].values
 
-    def merge_data(
-        self,
-        existing_df: pd.DataFrame,
-        new_df: pd.DataFrame
-    ) -> pd.DataFrame:
-        """기존 데이터와 신규 데이터를 병합합니다.
-        
-        Args:
-            existing_df (pd.DataFrame): 기존 데이터.
-            new_df (pd.DataFrame): 신규 데이터.
-            
-        Returns:
-            pd.DataFrame: 병합된 DataFrame.
-        """
-        if existing_df.empty:
-            merged = new_df.copy()
-        else:
-            merged = pd.concat([existing_df, new_df], ignore_index=True)
-        
-        print(f"    -> [Service:MasterData] 데이터 병합 완료 (총 {len(merged)}줄)")
-        return merged
+        except Exception as e:
+            logger.error(f"    -> [Service:MasterData] 데이터 변환 실패: {e}")
+            raise
     
     def calculate_pivot(
         self, 
@@ -123,7 +70,7 @@ class MasterDataService:
             pd.DataFrame: 정렬된 피벗 DataFrame (총계 포함).
         """
         if data.empty:
-            print(f"    -> [Service:MasterData] [Warn] 데이터가 비어있어 피벗을 생성할 수 없습니다.")
+            logger.warning("    -> [Service:MasterData] 데이터가 비어있어 피벗을 생성할 수 없습니다.")
             return pd.DataFrame()
         
         try:
@@ -147,11 +94,11 @@ class MasterDataService:
             pivot['총계'] = pivot.sum(axis=1)
             pivot_sorted = pivot.sort_values(by='총계', ascending=False)
             
-            print(f"    -> [Service:MasterData] 피벗 테이블 계산 완료")
+            logger.info("    -> [Service:MasterData] 피벗 테이블 계산 완료")
             return pivot_sorted
-            
+
         except Exception as e:
-            print(f"    -> [Service:MasterData] [Error] 피벗 계산 실패: {e}")
+            logger.error(f"    -> [Service:MasterData] 피벗 계산 실패: {e}")
             return pd.DataFrame()
     
     def extract_top_stocks(
@@ -169,10 +116,10 @@ class MasterDataService:
             List[str]: 상위 N개 종목명 리스트.
         """
         if pivot_data.empty or '총계' not in pivot_data.columns:
-            print(f"    -> [Service:MasterData] [Warn] 피벗 데이터가 비어있거나 총계 컬럼이 없습니다")
+            logger.warning("    -> [Service:MasterData] 피벗 데이터가 비어있거나 총계 컬럼이 없습니다")
             return []
-        
+
         top_stocks = pivot_data.nlargest(top_n, '총계').index.tolist()
-        print(f"    -> [Service:MasterData] Top {len(top_stocks)} 종목 추출 완료")
+        logger.info(f"    -> [Service:MasterData] Top {len(top_stocks)} 종목 추출 완료")
         
         return top_stocks

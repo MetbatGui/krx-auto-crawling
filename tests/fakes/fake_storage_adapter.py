@@ -12,10 +12,6 @@ class FakeStorageAdapter(StoragePort):
         self.workbooks: Dict[str, openpyxl.Workbook] = {}
         self.directories: List[str] = []
 
-    def save_dataframe_excel(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
-        self.dataframes[path] = df.copy()
-        return True
-
     def save_dataframe_csv(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
         self.dataframes[path] = df.copy()
         return True

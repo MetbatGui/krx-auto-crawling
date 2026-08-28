@@ -6,15 +6,20 @@ from core.services.master_report_service import MasterReportService
 from core.services.master_data_service import MasterDataService
 from core.services.ranking_analysis_service import RankingAnalysisService
 from core.services.ranking_data_service import RankingDataService
+from core.services.ranking_history_service import RankingHistoryService
+from core.services.high_price_indicator_service import HighPriceIndicatorService
 
+from infra.adapters.market_data_store_price_view import MarketDataStorePriceView
 from infra.adapters.watchlist_file_adapter import WatchlistFileAdapter
 from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
 from infra.adapters.excel.master_workbook_adapter import MasterWorkbookAdapter
 from infra.adapters.excel.master_sheet_adapter import MasterSheetAdapter
 from infra.adapters.excel.master_pivot_sheet_adapter import MasterPivotSheetAdapter
 
+from core.domain.models import Market, Investor
 from tests.fakes.fake_storage_adapter import FakeStorageAdapter
 from tests.fakes.fake_krx_adapter import FakeKrxAdapter
+from tests.fakes.fake_market_data_store_adapter import FakeMarketDataStoreAdapter
 
 @pytest.fixture
 def fake_storage():
@@ -53,7 +58,12 @@ def fake_storage():
     return storage
 
 @pytest.fixture
-def daily_routine_service(fake_storage, fake_krx):
+def fake_market_data_store():
+    return FakeMarketDataStoreAdapter()
+
+
+@pytest.fixture
+def daily_routine_service(fake_storage, fake_krx, fake_market_data_store):
     # 1. Adapters
     save_storages = [fake_storage]
     source_storage = fake_storage
@@ -70,7 +80,7 @@ def daily_routine_service(fake_storage, fake_krx):
     )
     
     ranking_report_adapter = RankingExcelAdapter(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages
     )
 
@@ -78,15 +88,18 @@ def daily_routine_service(fake_storage, fake_krx):
     fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
     master_data_service = MasterDataService()
     master_service = MasterReportService(
-        source_storage=source_storage, 
+        source_storage=source_storage,
         target_storages=save_storages,
         data_service=master_data_service,
-        workbook_adapter=master_workbook_adapter
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
     )
-    
+
     ranking_data_service = RankingDataService(top_n=20)
     ranking_service = RankingAnalysisService(
         data_service=ranking_data_service,
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
         report_port=ranking_report_adapter
     )
     
@@ -94,7 +107,8 @@ def daily_routine_service(fake_storage, fake_krx):
         fetch_service=fetch_service,
         master_port=master_service,
         ranking_port=ranking_service,
-        watchlist_port=watchlist_adapter
+        watchlist_port=watchlist_adapter,
+        market_data_store=fake_market_data_store
     )
 
 
@@ -104,8 +118,8 @@ def test_daily_routine_execution_flow(daily_routine_service, fake_storage):
     target_date = "20250101"
     
     # When
-    daily_routine_service.execute(date_str=target_date)
-    
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
+
     # Then
     # 저장된 파일 경로들 확인
     saved_files = list(fake_storage.dataframes.keys()) + list(fake_storage.workbooks.keys()) + list(fake_storage.files.keys())
@@ -122,3 +136,130 @@ def test_daily_routine_execution_flow(daily_routine_service, fake_storage):
     # 4. 랭킹 리포트 생성 확인
     ranking_files = [f for f in saved_files if "일별수급순위정리표.xlsx" in f]
     assert len(ranking_files) >= 1
+
+
+def test_daily_routine_upserts_netbuy_into_market_data_store(daily_routine_service, fake_market_data_store):
+    """수집 단계에서 순매수 데이터가 market_data_store에 저장되는지 검증"""
+    target_date = "20250101"
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
+
+    stored = fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, target_date)
+    assert not stored.empty
+    assert stored.iloc[0]["stock_name"] == "삼성전자"
+
+
+def test_daily_routine_upserts_price_info_when_price_port_given(
+    fake_storage, fake_krx, fake_market_data_store
+):
+    """price_port가 주어지면 수집 단계에서 가격 스냅샷도 함께 저장되는지 검증"""
+    from core.ports.price_data_port import StockPriceInfo
+    from tests.fakes.fake_price_adapter import FakePriceAdapter
+
+    watchlist_adapter = WatchlistFileAdapter(storages=[fake_storage])
+    master_sheet_adapter = MasterSheetAdapter()
+    master_pivot_sheet_adapter = MasterPivotSheetAdapter()
+    master_workbook_adapter = MasterWorkbookAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        sheet_adapter=master_sheet_adapter,
+        pivot_sheet_adapter=master_pivot_sheet_adapter
+    )
+    ranking_report_adapter = RankingExcelAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage]
+    )
+    fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
+    master_service = MasterReportService(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        data_service=MasterDataService(),
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
+    )
+    ranking_service = RankingAnalysisService(
+        data_service=RankingDataService(top_n=20),
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
+        report_port=ranking_report_adapter
+    )
+    price_port = FakePriceAdapter({
+        "005930": StockPriceInfo(ticker="005930", close_price=100, high_52w=120, all_time_high=150)
+    })
+
+    service = DailyRoutineService(
+        fetch_service=fetch_service,
+        master_port=master_service,
+        ranking_port=ranking_service,
+        watchlist_port=watchlist_adapter,
+        market_data_store=fake_market_data_store,
+        price_port=price_port
+    )
+
+    service.execute(date_str="20250101", auto_backfill=False)
+
+    stored_price = fake_market_data_store.get_price_info(["005930"], "20250101")
+    assert stored_price["005930"].close_price == 100
+
+
+def test_execute_auto_backfills_recent_missing_weekdays(daily_routine_service, fake_krx, fake_market_data_store):
+    """auto_backfill=True(기본값)면 실행일 이전 최근 영업일 중 DB에 없는 날짜도 함께 수집해야 한다."""
+    target_date = "20250107"  # 화요일
+
+    # 갭 후보 중 하나(20250103, 금요일)는 4개 조합 전부 이미 DB에 있다고 미리 채워둠
+    # -> 재수집 대상에서 제외돼야 함
+    df = pd.DataFrame({'종목코드': ['005930'], '종목명': ['삼성전자'], '순매수_거래대금': [1]})
+    from core.domain.models import KrxData
+    fake_market_data_store.upsert_netbuy(
+        "20250103",
+        [
+            KrxData(Market.KOSPI, Investor.FOREIGNER, "20250103", df),
+            KrxData(Market.KOSPI, Investor.INSTITUTIONS, "20250103", df),
+            KrxData(Market.KOSDAQ, Investor.FOREIGNER, "20250103", df),
+            KrxData(Market.KOSDAQ, Investor.INSTITUTIONS, "20250103", df),
+        ]
+    )
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=True)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    # 20250106(월), 20250102(목), 20250101(수), 20241231(화) - 주말/이미 있는 20250103 제외
+    assert "20250103" not in fetched_dates  # 이미 DB에 있어 재수집 안 됨
+    assert "20250106" in fetched_dates
+    assert "20250102" in fetched_dates
+    assert target_date in fetched_dates
+    # 주말은 애초에 후보에도 없어야 함
+    assert "20250104" not in fetched_dates  # 토요일
+    assert "20250105" not in fetched_dates  # 일요일
+
+    # 갭으로 채운 날짜도 실제로 DB에 upsert 됐는지 확인
+    assert not fake_market_data_store.get_netbuy(Market.KOSPI, Investor.FOREIGNER, "20250106").empty
+
+
+def test_execute_treats_partially_collected_date_as_still_missing(
+    daily_routine_service, fake_krx, fake_market_data_store
+):
+    """4개 조합 중 일부만 DB에 있으면(부분 수집 실패) 여전히 누락으로 보고 재수집해야 한다."""
+    from core.domain.models import KrxData
+
+    target_date = "20250107"  # 화요일
+    partial_date = "20250106"  # 월요일 - 이 날만 KOSPI 외국인만 있고 나머지 3개는 없음
+    df = pd.DataFrame({'종목코드': ['005930'], '종목명': ['삼성전자'], '순매수_거래대금': [1]})
+    fake_market_data_store.upsert_netbuy(
+        partial_date, [KrxData(Market.KOSPI, Investor.FOREIGNER, partial_date, df)]
+    )
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=True)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    assert partial_date in fetched_dates  # 일부만 있었으므로 다시 수집 대상이어야 함
+
+
+def test_execute_auto_backfill_false_only_processes_given_date(daily_routine_service, fake_krx):
+    """auto_backfill=False면 갭을 훑지 않고 지정된 날짜만 처리해야 한다 (기간 백필용)."""
+    target_date = "20250107"
+
+    daily_routine_service.execute(date_str=target_date, auto_backfill=False)
+
+    fetched_dates = {call['date_str'] for call in fake_krx.call_history}
+    assert fetched_dates == {target_date}

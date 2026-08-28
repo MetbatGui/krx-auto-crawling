@@ -17,20 +17,6 @@ class StoragePort(ABC):
     """
     
     @abstractmethod
-    def save_dataframe_excel(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
-        """DataFrame을 Excel 파일로 저장합니다.
-        
-        Args:
-            df (pd.DataFrame): 저장할 DataFrame.
-            path (str): 저장 경로 (상대 경로).
-            **kwargs: pandas.to_excel()에 전달할 추가 인자.
-            
-        Returns:
-            bool: 저장 성공 여부.
-        """
-        pass
-    
-    @abstractmethod
     def save_dataframe_csv(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
         """DataFrame을 CSV 파일로 저장합니다.
         

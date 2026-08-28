@@ -11,12 +11,12 @@ default:
 build:
     {{docker_compose}} -f docker/docker-compose.yml build
 
-# Run crawl command in Docker
-# Run crawl command in Docker
+# Run crawl command in Docker (컨테이너를 --rm으로 지우지 않음 - Docker Desktop에서
+# 실행 이력/로그/종료 코드를 나중에 확인할 수 있도록 남겨둠. 가끔 `just clean-runs`로 정리)
 # Usage: just crawl [args]
 # Example: just crawl 20251130 --drive
 crawl +args:
-    {{docker_compose}} -f docker/docker-compose.yml run --rm netbuy crawl {{args}}
+    {{docker_compose}} -f docker/docker-compose.yml run netbuy crawl {{args}}
 
 
 # Run arbitrary command in Docker
@@ -28,6 +28,22 @@ run +args:
 # Clean up Docker resources (containers, networks)
 clean:
     {{docker_compose}} -f docker/docker-compose.yml down
+
+# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (스케줄: docker/crontab)
+cron-up:
+    {{docker_compose}} -f docker/docker-compose.yml up -d --build netbuy-cron
+
+# cron 서비스 로그 팔로우
+cron-logs:
+    {{docker_compose}} -f docker/docker-compose.yml logs -f netbuy-cron
+
+# cron 서비스 중지
+cron-down:
+    {{docker_compose}} -f docker/docker-compose.yml stop netbuy-cron
+
+# just crawl이 --rm 없이 남긴 종료된 run 컨테이너들을 정리 (이 프로젝트 이미지 기준만)
+clean-runs:
+    docker container prune -f --filter "label=com.docker.compose.project=docker"
 
 # Run healthcheck command in Docker
 docker-healthcheck:

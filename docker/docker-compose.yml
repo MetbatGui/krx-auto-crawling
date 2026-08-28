@@ -1,3 +1,9 @@
+# docker-compose.yml이 docker/ 폴더 안에 있으면 Compose가 프로젝트 이름을 폴더명
+# "docker"로 추론한다. 다른 프로젝트도 같은 구조를 쓰면 이름이 충돌해 `docker compose
+# down`이 서로의 컨테이너를 orphan으로 오인해 지울 수 있으므로 명시적으로 지정한다.
+# (실제로 ceiling-tracker 작업 중 이 프로젝트의 netbuy-cron이 이 문제로 삭제된 적 있음.)
+name: krx-auto-crawling
+
 services:
   netbuy:
     build:
@@ -11,4 +17,28 @@ services:
     env_file:
       - ../.env
     # Keep container running for debugging if needed, or just run commands
-    # command: tail -f /dev/null 
+    # command: tail -f /dev/null
+
+  # 컨테이너 내장 cron으로 crawl을 주기 실행 (스케줄은 docker/crontab 참고).
+  # cron 데몬 기동에 root 권한이 필요해 user를 root로 오버라이드함.
+  netbuy-cron:
+    container_name: krx-netbuy-crawler
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    entrypoint: ["/app/docker/cron-entrypoint.sh"]
+    user: root
+    restart: unless-stopped
+    volumes:
+      - ../output:/app/output
+      - ../secrets:/app/secrets
+    env_file:
+      - ../.env
+    # 반영구 운영 대비 - json-file 드라이버는 기본적으로 로그 크기 제한이 없어
+    # 계속 커짐. 파이썬 쪽 로그(output/logs/app.log)는 이미 로테이션되고 있으니
+    # 여기서 막는 건 순수 컨테이너 stdout(cron 출력) 캡처분.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -34,30 +34,6 @@ class LocalStorageAdapter(StoragePort):
         self.ensure_directory("")  # 기본 경로 생성
         logger.info(f"[LocalStorage] 초기화 완료 (Base: {self.base_path.absolute()}, Dry-run: {self.dry_run})")
     
-    def save_dataframe_excel(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
-        """DataFrame을 Excel 파일로 저장합니다.
-
-        Args:
-            df (pd.DataFrame): 저장할 DataFrame.
-            path (str): 저장 경로 (base_path 상대 경로).
-            **kwargs: to_excel 옵션.
-
-        Returns:
-            bool: 성공 여부.
-        """
-        if self.dry_run:
-            logger.info(f"[LocalStorage] [Dry-run] Would save Excel to: {path}")
-            return True
-        try:
-            full_path = self.base_path / path
-            self.ensure_directory(str(full_path.parent.relative_to(self.base_path)))
-            df.to_excel(full_path, **kwargs)
-            logger.info(f"[LocalStorage] Excel 저장 성공: {path}")
-            return True
-        except Exception as e:
-            logger.error(f"[LocalStorage] Excel 저장 실패 ({path}): {e}")
-            return False
-    
     def save_dataframe_csv(self, df: pd.DataFrame, path: str, **kwargs) -> bool:
         """DataFrame을 CSV 파일로 저장합니다.
 

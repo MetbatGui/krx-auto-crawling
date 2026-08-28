@@ -1,6 +1,6 @@
 import datetime
 import pandas as pd
-from typing import Dict, Set, List, Optional
+from typing import Dict, List, Optional, Set
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.styles import PatternFill, Alignment
@@ -8,8 +8,6 @@ from openpyxl.cell.rich_text import TextBlock, CellRichText
 from openpyxl.cell.text import InlineFont
 from core.ports.ranking_report_port import RankingReportPort
 from core.ports.storage_port import StoragePort
-from core.ports.price_data_port import PriceDataPort
-from core.services.high_price_indicator_service import HighPriceIndicatorService
 from infra.adapters.excel.excel_formatter import ExcelFormatter
 from infra.adapters.excel.excel_sheet_builder import ExcelSheetBuilder
 from core.logger import logger
@@ -43,10 +41,9 @@ class RankingExcelAdapter(RankingReportPort):
     DEFAULT_TEMPLATE_PATH = "template/template_일별수급순위정리표.xlsx"
     
     def __init__(
-        self, 
-        source_storage: StoragePort, 
+        self,
+        source_storage: StoragePort,
         target_storages: List[StoragePort],
-        price_port: Optional[PriceDataPort] = None,
         template_file_path: str = None
     ):
         """RankingExcelAdapter 초기화.
@@ -54,32 +51,36 @@ class RankingExcelAdapter(RankingReportPort):
         Args:
             source_storage (StoragePort): 파일을 로드할 저장소 (예: GoogleDriveAdapter).
             target_storages (List[StoragePort]): 파일을 저장할 저장소 리스트 (예: [LocalStorageAdapter, GoogleDriveAdapter]).
-            price_port (Optional[PriceDataPort]): 가격 데이터 조회 포트 (신고가 지표용).
             template_file_path (str): 템플릿 파일 경로 (Optional).
         """
         self.source_storage = source_storage
         self.target_storages = target_storages
-        self.price_port = price_port
         self.file_path = None # update_report 시 결정됨
         self.template_file_path = template_file_path or self.DEFAULT_TEMPLATE_PATH
-        
-        # 신고가 서비스 초기화 (price_port가 있는 경우에만)
-        self.high_price_service = HighPriceIndicatorService(price_port) if price_port else None
-        
-        logger.info(f"[Adapter:RankingExcel] 초기화 완료 (템플릿: {self.template_file_path}, 신고가: {self.price_port is not None})")
-    
+
+        logger.info(f"[Adapter:RankingExcel] 초기화 완료 (템플릿: {self.template_file_path})")
+
     def update_report(
         self,
         report_date: datetime.date,
         data_map: Dict[str, pd.DataFrame],
-        common_stocks: Dict[str, Set[str]]
+        common_stocks: Dict[str, Set[str]],
+        previous_rankings: Dict[str, Dict[str, int]],
+        streaks: Dict[str, Dict[str, int]],
+        high_price_indicators: Dict[str, Dict[str, Optional[str]]]
     ) -> bool:
         """순위표 리포트를 업데이트합니다.
+
+        이전 순위/연속 등장 스트릭/신고가 지표는 호출부(RankingAnalysisService)가 이미
+        계산해 전달합니다. 이 어댑터는 렌더링만 담당합니다.
 
         Args:
             report_date (datetime.date): 리포트 날짜.
             data_map (Dict[str, pd.DataFrame]): 데이터 딕셔너리.
             common_stocks (Dict[str, Set[str]]): 공통 종목 딕셔너리.
+            previous_rankings (Dict[str, Dict[str, int]]): 레이아웃 키별 이전 순위.
+            streaks (Dict[str, Dict[str, int]]): 레이아웃 키별 어제까지의 연속 등장 횟수.
+            high_price_indicators (Dict[str, Dict[str, Optional[str]]]): 종목명별 신고가 지표.
 
         Returns:
             bool: 성공 여부.
@@ -87,24 +88,11 @@ class RankingExcelAdapter(RankingReportPort):
         # 동적 파일 경로 설정 ({Year}년/일별수급정리표/{Year}일별수급순위정리표.xlsx)
         year = report_date.year
         self.file_path = f"{year}년/일별수급정리표/{year}일별수급순위정리표.xlsx"
-        
+
         book = self._load_workbook()
         if not book:
             return False
-        
-        # 이전 순위 파싱 (새 시트 생성 전에 수행, 덮어쓸 당일 시트는 제외)
-        previous_rankings = self._parse_previous_rankings(book, report_date)
-        
-        # 신고가 지표 분석 (price_port가 있는 경우에만)
-        high_price_indicators = {}
-        if self.high_price_service:
-            ticker_map = self._create_ticker_map(data_map)
-            date_str = report_date.strftime('%Y%m%d')
-            high_price_indicators = self.high_price_service.analyze_high_price_indicators(ticker_map, date_str)
-        
-        # 연속 등장 분석
-        streaks = self._analyze_consecutive_streaks(book, report_date)
-        
+
         new_sheet = self._create_new_sheet(book, report_date)
         if not new_sheet:
             return False
@@ -180,145 +168,6 @@ class RankingExcelAdapter(RankingReportPort):
             
         return book
 
-    def _analyze_consecutive_streaks(self, book: Workbook, report_date: datetime.date) -> Dict[str, Dict[str, int]]:
-        """과거 시트들을 분석하여 연속 등장 횟수를 계산합니다."""
-        streaks = {}
-        
-        target_sheet_name = report_date.strftime('%m%d')
-        # 분석할 시트 목록 가져오기 (template 및 덮어쓸 당일 시트 제외, 최신순 정렬)
-        valid_sheets = [s for s in book.worksheets if s.title not in ('template', target_sheet_name)]
-        # 이미 날짜순으로 되어 있다고 가정 (append 방식이므로)
-        # 역순으로 순회 (최신 -> 과거)
-        
-        if not valid_sheets:
-            return streaks
-
-        logger.info(f"[Adapter:RankingExcel] 연속 등장 분석 시작 ({len(valid_sheets)}개 시트)")
-
-        # 각 섹션별로 분석
-        for key, layout in self.LAYOUT_MAP.items():
-            section_streaks = {}
-            stock_col = layout['stock_col']
-            start_row = layout['start_row']
-            
-            # 과거 10일치 정도만 조회 (최적화)
-            history_dfs = []
-            
-            # 최근 시트부터 역순으로 
-            # (주의: 현재 리포트 날짜의 시트는 아직 생성 안됨. valid_sheets는 모두 과거)
-            for sheet in reversed(valid_sheets):
-                sheet_stocks = set()
-                for i in range(self.TOP_N):
-                    row = start_row + i
-                    val = sheet[f"{stock_col}{row}"].value
-                    # (쌍) 등 제거
-                    if val and isinstance(val, str):
-                        clean_name = val.replace(' (쌍)', '')
-                        sheet_stocks.add(clean_name)
-                history_dfs.append(sheet_stocks)
-                if len(history_dfs) >= 5: # 5일 이상이면 충분 (5+가 최대 등급이므로)
-                    break
-            
-            # 여기서 스트릭을 미리 계산할 수는 없음 (오늘 데이터가 뭔지 모르므로)
-            # 대신 과거 데이터를 리스트 형태로 저장해두고, 나중에 오늘 데이터와 비교?
-            # 아니함수 구조상 오늘 데이터(data_map)를 여기서 알 수 없으므로,
-            # '오늘 등장한다면 며칠 연속인가'를 계산해두는게 좋음.
-            
-            # 즉, "오늘 만약 A가 등장한다면, 어제도 A가 있었는가? 그 엊그제도?" 를 미리 카운트.
-            # 모든 과거에 등장했던 종목에 대해 현재 기준 연속성을 미리 계산.
-            
-            potential_streaks = {} 
-            # history_dfs[0] = 어제, [1] = 엊그제...
-            
-            if not history_dfs:
-                streaks[key] = {}
-                continue
-
-            # 어제 등장했던 모든 종목에 대해 조사
-            yesterday_stocks = history_dfs[0]
-            for stock in yesterday_stocks:
-                count = 1 # 어제 등장했으므로 최소 1 (오늘 등장시 2가 됨)
-                
-                # 엊그제부터 체크
-                for past_stocks in history_dfs[1:]:
-                    if stock in past_stocks:
-                        count += 1
-                    else:
-                        break # 연속 끊김
-                
-                potential_streaks[stock] = count
-            
-            streaks[key] = potential_streaks
-            
-        return streaks
-
-    def _parse_previous_rankings(self, book: Workbook, report_date: datetime.date) -> Dict[str, Dict[str, int]]:
-        """과거 시트에서 이전 순위를 파싱합니다."""
-        rankings = {}
-        
-        target_sheet_name = report_date.strftime('%m%d')
-        valid_sheets = [s for s in book.worksheets if s.title not in ('template', target_sheet_name)]
-        
-        # 유효한 과거 시트가 없으면 이전 데이터 없음
-        if not valid_sheets:
-            return rankings
-            
-        # 마지막 시트 (직전 거래일)
-        last_sheet = valid_sheets[-1]
-        logger.info(f"[Adapter:RankingExcel] 이전 순위 데이터 파싱 (Source: {last_sheet.title})")
-        
-        for key, layout in self.LAYOUT_MAP.items():
-            section_ranks = {}
-            stock_col = layout['stock_col']
-            start_row = layout['start_row']
-            
-            # Top N 만큼 순회
-            for i in range(self.TOP_N):
-                row = start_row + i
-                stock_cell = last_sheet[f"{stock_col}{row}"]
-                stock_name = stock_cell.value
-                
-                if stock_name and isinstance(stock_name, str):
-                    clean_name = stock_name.replace(' (쌍)', '')
-                    section_ranks[clean_name] = i + 1  # 1-based rank
-            
-            rankings[key] = section_ranks
-            
-        return rankings
-    
-    def _create_ticker_map(self, data_map: Dict[str, pd.DataFrame]) -> Dict[str, str]:
-        """데이터맵에서 종목명-종목코드 매핑을 생성합니다.
-        
-        Args:
-            data_map (Dict[str, pd.DataFrame]): 데이터 딕셔너리 (종목코드 컬럼 포함).
-            
-        Returns:
-            Dict[str, str]: 종목명 -> 종목코드 매핑.
-        """
-        ticker_map = {}
-        
-        for key, df in data_map.items():
-            if df is None or df.empty:
-                continue
-            
-            # DataFrame에 종목코드와 종목명 컬럼이 있는지 확인
-            if '종목코드' in df.columns and '종목명' in df.columns:
-                for _, row in df.iterrows():
-                    stock_name = row['종목명']
-                    ticker = row['종목코드']
-                    
-                    if stock_name and ticker:
-                        # 종목코드가 숫자로 들어오는 경우 6자리 문자열로 변환 (예: 5930 -> "005930")
-                        if isinstance(ticker, (int, float)):
-                            ticker = f"{int(ticker):06d}"
-                        else:
-                            ticker = str(ticker).strip().zfill(6)
-                            
-                        ticker_map[stock_name] = ticker
-        
-        logger.info(f"[Adapter:RankingExcel] 종목코드 매핑 생성 완료 ({len(ticker_map)}개)")
-        return ticker_map
-    
     def _create_new_sheet(self, book: Workbook, report_date: datetime.date) -> Worksheet | None:
         """새로운 시트를 생성합니다 (템플릿 시트 복제)."""
         try:
@@ -427,94 +276,128 @@ class RankingExcelAdapter(RankingReportPort):
             df = data_map.get(key)
             if df is None or df.empty:
                 continue
-            
-            # DataFrame 붙여넣기 (종목명, 금액)
+
             pasted_count = ExcelSheetBuilder.paste_ranking_data(sheet, df, layout, self.TOP_N)
-            
-            # 순위 변동 기입 (Rich Text)
-            prev_section_ranks = previous_rankings.get(key, {})
-            rank_col = layout.get('rank_col')
-            stock_col = layout['stock_col']
-            start_row = layout['start_row']
-            section_streaks = streaks.get(key, {})
-            
-            for i in range(pasted_count):
-                row = start_row + i
-                stock_cell = sheet[f"{stock_col}{row}"]
-                stock_name = stock_cell.value
-                
-                # 순위 변동
-                if rank_col:
-                    current_rank = i + 1
-                    prev_rank = prev_section_ranks.get(stock_name)
-                    diff = None
-                    if prev_rank:
-                        diff = prev_rank - current_rank
-                    self._write_rank_change(sheet, rank_col, row, diff)
-                
-                # 연속 등장 하이라이트 적용
-                if stock_name:
-                    clean_name = stock_name.replace(' (쌍)', '')
-                    # 어제까지의 연속 횟수 + 오늘(1) = 현재 연속 횟수
-                    # section_streaks에는 '어제까지의 연속 횟수'가 들어있음
-                    streak_count = section_streaks.get(clean_name, 0) + 1
-                    
-                    streak_color = None
-                    if streak_count >= 5:
-                        streak_color = 'red'
-                    elif streak_count == 4:
-                        streak_color = 'orange'
-                    elif streak_count == 3:
-                        streak_color = 'yellow'
-                    elif streak_count == 2:
-                        streak_color = 'green'
-                    
-                    if streak_color and streak_color in ExcelFormatter.COLORS:
-                        fill = PatternFill(
-                            start_color=ExcelFormatter.COLORS[streak_color],
-                            end_color=ExcelFormatter.COLORS[streak_color],
-                            fill_type="solid"
-                        )
-                        stock_cell.fill = fill
-                
-            
-            # 신고가 지표 표시
-            high_price_col = layout.get('high_price_col')
-            if high_price_col and high_price_indicators:
-                for i in range(pasted_count):
-                    row = start_row + i
-                    stock_name = sheet[f"{stock_col}{row}"].value
-                    
-                    # (쌍) 표시가 있으면 제거하여 비교
-                    clean_stock_name = stock_name.replace(' (쌍)', '') if stock_name else None
-                    
-                    if clean_stock_name and clean_stock_name in high_price_indicators:
-                        indicator = high_price_indicators[clean_stock_name]
-                        text = indicator.get('text')
-                        color = indicator.get('color')
-                        
-                        if text and color:
-                            self._write_high_price_indicator(sheet, high_price_col, row, text, color)
-            
-            # 공통 종목에 (쌍) 표시 추가
-            market = layout['market']
-            if market in common_stocks:
-                stock_col = layout['stock_col']
-                start_row = layout['start_row']
-                for i in range(pasted_count):
-                    row = start_row + i
-                    stock_cell = sheet[f"{stock_col}{row}"]
-                    stock_name = stock_cell.value
-                    if stock_name and stock_name in common_stocks[market]: # (쌍) 중복 방지를 위해 값 체크는 단순하게
-                        # 이미 (쌍)이 붙어있을 수 있음(위 하이라이트 로직에서 건드리지 않음)
-                        # 하지만 확실히 하기 위해 clean_name 비교
-                        clean = str(stock_name).replace(' (쌍)', '')
-                        if clean in common_stocks[market]:
-                             stock_cell.value = f"{clean} (쌍)"
-            
+
+            self._write_rank_changes_and_streaks(
+                sheet, layout, pasted_count, previous_rankings.get(key, {}), streaks.get(key, {})
+            )
+            self._write_high_price_column(sheet, layout, pasted_count, high_price_indicators)
+            self._mark_common_stocks(sheet, layout, pasted_count, common_stocks)
+
             ExcelSheetBuilder.clear_ranking_remaining_rows(sheet, layout, pasted_count, self.TOP_N)
 
-            
+    def _write_rank_changes_and_streaks(
+        self,
+        sheet: Worksheet,
+        layout: dict,
+        pasted_count: int,
+        prev_section_ranks: Dict[str, int],
+        section_streaks: Dict[str, int]
+    ):
+        """순위 변동(Rich Text)과 연속 등장 하이라이트를 각 행에 기입합니다."""
+        rank_col = layout.get('rank_col')
+        stock_col = layout['stock_col']
+        start_row = layout['start_row']
+
+        for i in range(pasted_count):
+            row = start_row + i
+            stock_cell = sheet[f"{stock_col}{row}"]
+            stock_name = stock_cell.value
+
+            if rank_col:
+                current_rank = i + 1
+                prev_rank = prev_section_ranks.get(stock_name)
+                diff = prev_rank - current_rank if prev_rank else None
+                self._write_rank_change(sheet, rank_col, row, diff)
+
+            if stock_name:
+                self._apply_streak_highlight(stock_cell, stock_name, section_streaks)
+
+    def _apply_streak_highlight(self, stock_cell, stock_name: str, section_streaks: Dict[str, int]):
+        """연속 등장 횟수에 따른 배경색 하이라이트를 적용합니다."""
+        clean_name = stock_name.replace(' (쌍)', '')
+        # 어제까지의 연속 횟수 + 오늘(1) = 현재 연속 횟수. section_streaks에는
+        # '어제까지의 연속 횟수'가 들어있음.
+        streak_count = section_streaks.get(clean_name, 0) + 1
+        streak_color = self._streak_color(streak_count)
+
+        if streak_color and streak_color in ExcelFormatter.COLORS:
+            stock_cell.fill = PatternFill(
+                start_color=ExcelFormatter.COLORS[streak_color],
+                end_color=ExcelFormatter.COLORS[streak_color],
+                fill_type="solid"
+            )
+
+    @staticmethod
+    def _streak_color(streak_count: int) -> str | None:
+        """연속 등장 횟수 등급별 하이라이트 색상 키를 반환합니다."""
+        if streak_count >= 5:
+            return 'red'
+        if streak_count == 4:
+            return 'orange'
+        if streak_count == 3:
+            return 'yellow'
+        if streak_count == 2:
+            return 'green'
+        return None
+
+    def _write_high_price_column(
+        self,
+        sheet: Worksheet,
+        layout: dict,
+        pasted_count: int,
+        high_price_indicators: Dict[str, Dict[str, Optional[str]]]
+    ):
+        """신고가 지표 열을 채웁니다."""
+        high_price_col = layout.get('high_price_col')
+        if not high_price_col or not high_price_indicators:
+            return
+
+        stock_col = layout['stock_col']
+        start_row = layout['start_row']
+
+        for i in range(pasted_count):
+            row = start_row + i
+            stock_name = sheet[f"{stock_col}{row}"].value
+
+            # (쌍) 표시가 있으면 제거하여 비교
+            clean_stock_name = stock_name.replace(' (쌍)', '') if stock_name else None
+
+            if clean_stock_name and clean_stock_name in high_price_indicators:
+                indicator = high_price_indicators[clean_stock_name]
+                text = indicator.get('text')
+                color = indicator.get('color')
+
+                if text and color:
+                    self._write_high_price_indicator(sheet, high_price_col, row, text, color)
+
+    def _mark_common_stocks(
+        self,
+        sheet: Worksheet,
+        layout: dict,
+        pasted_count: int,
+        common_stocks: Dict[str, Set[str]]
+    ):
+        """외국인/기관 공통 매수 종목에 (쌍) 표시를 추가합니다."""
+        market = layout['market']
+        if market not in common_stocks:
+            return
+
+        stock_col = layout['stock_col']
+        start_row = layout['start_row']
+
+        for i in range(pasted_count):
+            row = start_row + i
+            stock_cell = sheet[f"{stock_col}{row}"]
+            stock_name = stock_cell.value
+            if stock_name and stock_name in common_stocks[market]:  # (쌍) 중복 방지를 위해 값 체크는 단순하게
+                # 이미 (쌍)이 붙어있을 수 있음(위 하이라이트 로직에서 건드리지 않음).
+                # 하지만 확실히 하기 위해 clean_name 비교.
+                clean = str(stock_name).replace(' (쌍)', '')
+                if clean in common_stocks[market]:
+                    stock_cell.value = f"{clean} (쌍)"
+
     def _write_rank_change(self, sheet: Worksheet, col: str, row: int, diff: int | None):
         """순위 변동을 Rich Text로 기입합니다."""
         cell = sheet[f"{col}{row}"]

@@ -22,17 +22,20 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"
 
-# Install Playwright browsers and system dependencies
-# This is required because the base image is 'slim' and lacks browser libs
-# We run this as root before switching users
-# Note: --with-deps installs system dependencies (requires root)
-RUN playwright install-deps \
-    && playwright install chromium
-
 # Then, add the rest of the project source code and install it
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
+
+# Cron (컨테이너 내장 스케줄러 - 호스트에 별도 스케줄러가 없는 서버 배포용)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cron tzdata \
+    && rm -rf /var/lib/apt/lists/*
+ENV TZ=Asia/Seoul
+
+COPY docker/crontab /etc/cron.d/netbuy-cron
+RUN chmod 0644 /etc/cron.d/netbuy-cron \
+    && chmod +x /app/docker/run-crawl.sh /app/docker/cron-entrypoint.sh
 
 # Change ownership of the app directory
 RUN chown -R nonroot:nonroot /app

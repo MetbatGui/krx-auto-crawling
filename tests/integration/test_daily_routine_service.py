@@ -263,3 +263,135 @@ def test_execute_auto_backfill_false_only_processes_given_date(daily_routine_ser
 
     fetched_dates = {call['date_str'] for call in fake_krx.call_history}
     assert fetched_dates == {target_date}
+
+
+def test_execute_returns_routine_result_with_processed_dates(daily_routine_service):
+    """execute()는 orchestration_guide.md §1의 값 객체 반환 패턴을 따라야 한다."""
+    result = daily_routine_service.execute(date_str="20250107", auto_backfill=False)
+
+    assert result.success is True
+    assert result.dates_processed == ["20250107"]
+    assert result.drive_synced_files == 0  # drive_storage 미주입 시 0
+
+
+def test_execute_returns_failed_result_when_no_data_fetched(
+    fake_storage, fake_market_data_store
+):
+    """수집 실패로 fetched가 비면 success=False인 RoutineResult를 반환해야 한다(예외 아님)."""
+    from tests.fakes.fake_krx_adapter import FakeKrxAdapter
+
+    empty_krx = FakeKrxAdapter(fake_data=b"")  # 파싱 실패를 유도해 빈 데이터 흐름을 만듦
+    fetch_service = KrxFetchService(krx_port=empty_krx, request_delay_seconds=0)
+    watchlist_adapter = WatchlistFileAdapter(storages=[fake_storage])
+    master_sheet_adapter = MasterSheetAdapter()
+    master_pivot_sheet_adapter = MasterPivotSheetAdapter()
+    master_workbook_adapter = MasterWorkbookAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        sheet_adapter=master_sheet_adapter,
+        pivot_sheet_adapter=master_pivot_sheet_adapter
+    )
+    ranking_report_adapter = RankingExcelAdapter(source_storage=fake_storage, target_storages=[fake_storage])
+    master_service = MasterReportService(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        data_service=MasterDataService(),
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
+    )
+    ranking_service = RankingAnalysisService(
+        data_service=RankingDataService(top_n=20),
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
+        report_port=ranking_report_adapter
+    )
+    service = DailyRoutineService(
+        fetch_service=fetch_service,
+        master_port=master_service,
+        ranking_port=ranking_service,
+        watchlist_port=watchlist_adapter,
+        market_data_store=fake_market_data_store
+    )
+
+    result = service.execute(date_str="20250107", auto_backfill=False)
+
+    assert result.success is False
+    assert result.dates_processed == []
+
+
+def test_execute_syncs_to_drive_when_drive_storage_injected(
+    fake_krx, fake_market_data_store
+):
+    """drive_storage가 주입되면 execute() 종료 시 오케스트레이터가 직접 Drive 동기화까지
+    수행해야 한다(orchestration_guide.md §1 - 업로드도 오케스트레이터 소유)."""
+    fake_storage = FakeStorageAdapter()
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.active.title = "Template"
+    fake_storage.save_workbook(wb, "2025년/일별수급정리표/2025일별수급순위정리표.xlsx")
+
+    drive_storage = FakeStorageAdapter()
+
+    watchlist_adapter = WatchlistFileAdapter(storages=[fake_storage])
+    master_sheet_adapter = MasterSheetAdapter()
+    master_pivot_sheet_adapter = MasterPivotSheetAdapter()
+    master_workbook_adapter = MasterWorkbookAdapter(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        sheet_adapter=master_sheet_adapter,
+        pivot_sheet_adapter=master_pivot_sheet_adapter
+    )
+    ranking_report_adapter = RankingExcelAdapter(source_storage=fake_storage, target_storages=[fake_storage])
+    fetch_service = KrxFetchService(krx_port=fake_krx, request_delay_seconds=0)
+    master_service = MasterReportService(
+        source_storage=fake_storage,
+        target_storages=[fake_storage],
+        data_service=MasterDataService(),
+        workbook_adapter=master_workbook_adapter,
+        market_data_store=fake_market_data_store
+    )
+    ranking_service = RankingAnalysisService(
+        data_service=RankingDataService(top_n=20),
+        history_service=RankingHistoryService(fake_market_data_store),
+        high_price_service=HighPriceIndicatorService(MarketDataStorePriceView(fake_market_data_store)),
+        report_port=ranking_report_adapter
+    )
+
+    # FakeStorageAdapter는 실제 파일시스템이 아니라 mtime 개념이 없으므로 sync_recent_changes_to_drive를
+    # 직접 검증하지 않는다 - 대신 base_path에 존재하는 실제 임시 디렉토리로 이 회귀만 별도 확인한다.
+    # composition.py가 실제로 하는 것과 동일하게 sync_to_drive를 클로저로 감싸 주입한다.
+    import tempfile, os
+    from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+    with tempfile.TemporaryDirectory() as tmp_base:
+        os.makedirs(os.path.join(tmp_base, "logs"), exist_ok=True)
+        with open(os.path.join(tmp_base, "watchlist.csv"), "w") as f:
+            f.write("dummy")
+
+        def sync_to_drive(since):
+            return sync_recent_changes_to_drive(tmp_base, since, drive_storage)
+
+        service = DailyRoutineService(
+            fetch_service=fetch_service,
+            master_port=master_service,
+            ranking_port=ranking_service,
+            watchlist_port=watchlist_adapter,
+            market_data_store=fake_market_data_store,
+            sync_to_drive=sync_to_drive,
+        )
+
+        result = service.execute(date_str="20250107", auto_backfill=False)
+
+        assert result.drive_synced_files == 1
+        assert result.drive_sync_failed == 0
+        assert drive_storage.get_file("watchlist.csv") == b"dummy"
+
+
+def test_execute_reports_drive_sync_failures_in_result(daily_routine_service):
+    """sync_to_drive 콜백이 실패를 보고하면 RoutineResult에 그대로 드러나야 한다 -
+    호출부(CLI)가 이걸로 exit code를 결정해 업로드 실패를 조용히 넘기지 않게 한다."""
+    daily_routine_service.sync_to_drive = lambda since: (0, 3)  # 3건 업로드 실패 모사
+
+    result = daily_routine_service.execute(date_str="20250107", auto_backfill=False)
+
+    assert result.success is True  # 데이터 수집/빌드 자체는 성공
+    assert result.drive_sync_failed == 3

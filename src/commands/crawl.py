@@ -6,7 +6,7 @@ from core.logger import logger
 import config
 from commands.composition import build_routine_service, resolve_drive_storage
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive
 
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
@@ -54,25 +54,42 @@ def crawl(
     drive_storage = resolve_drive_storage(drive, dry_run)
     if not drive:
         logger.info("--- [CLI] Storage Mode: Local Only ---")
+    else:
+        # 처리 시작 전에 Drive의 DB를 로컬로 먼저 받아온다 - 로컬 output/이 유실됐어도
+        # 자동으로 복구되게 함(db_ssot_guide.md §6). 연도 경계 조회(get_previous_trading_date
+        # 등)를 위해 전년도 파일도 같이 받는다.
+        target_year = int(target_date[:4])
+        sync_db_years_from_drive({target_year, target_year - 1}, drive_storage, local_storage)
 
+    # 업로드까지 오케스트레이터(DailyRoutineService)가 소유하도록 drive_storage를 주입한다
+    # (orchestration_guide.md §1) - CLI는 조립과 호출만 담당.
     routine_service = build_routine_service(
         source_storage=local_storage,
         save_storages=[local_storage],
         use_raw=use_raw,
-        dry_run=dry_run
+        dry_run=dry_run,
+        drive_storage=drive_storage,
+        base_path=config.BASE_OUTPUT_PATH,
     )
 
-    run_started_at = datetime.datetime.now() - datetime.timedelta(seconds=2)
     try:
-        routine_service.execute(date_str=target_date, force=force)
+        result = routine_service.execute(date_str=target_date, force=force)
     except Exception as e:
         logger.error(f"[CLI] [Critical] Critical Error during execution: {e}")
         raise typer.Exit(code=1)
 
-    # Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
-    if drive_storage:
-        logger.info("--- [CLI] Google Drive 동기화 시작 ---")
-        sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+    logger.info(
+        f"--- [CLI] 완료: {len(result.dates_processed)}개 날짜 처리, "
+        f"Drive 동기화 {result.drive_synced_files}개 파일 (실패 {result.drive_sync_failed}개) ---"
+    )
+    if not result.success:
+        raise typer.Exit(code=1)
+    if result.drive_sync_failed > 0:
+        # 로컬은 항상 불신의 대상이라(db_ssot_guide.md §6.1) 다음 실행이 Drive를 무조건
+        # 다시 받아 로컬을 덮어쓴다 - 지금 업로드 안 된 로컬 변경분은 그때 사라진다.
+        # 조용히 넘기지 않고 exit 1로 사람이 즉시 알아채게 한다.
+        logger.error("[CLI] [Critical] Drive 업로드 실패 - 다음 실행 전에 재시도 필요")
+        raise typer.Exit(code=1)
 
 if __name__ == "__main__":
     typer.run(crawl)

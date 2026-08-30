@@ -8,6 +8,7 @@ DB 파일은 연도별로 분리됩니다(예: market_data_2026.db). 연초 날�
 """
 
 import os
+import shutil
 import sqlite3
 import tempfile
 from contextlib import contextmanager
@@ -19,6 +20,13 @@ from core.domain.models import Investor, KrxData, Market
 from core.ports.market_data_store_port import MarketDataStorePort
 from core.ports.price_data_port import StockPriceInfo
 from core.ports.storage_port import StoragePort
+
+class DbSyncError(Exception):
+    """원격에 DB 파일이 있는 게 확인됐는데 다운로드에 실패한 경우 (db_ssot_guide.md §6.1).
+
+    빈 DB로 진행하면 그대로 원격을 덮어써 기존 데이터가 사라지므로 세션을 중단한다.
+    """
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS netbuy (
@@ -56,23 +64,41 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
         return f"{self.db_path_prefix}_{year}.db"
 
     @contextmanager
-    def _session(self, year: str):
+    def _session(self, year: str, *, readonly: bool = False):
+        """진짜 임시 작업 사본으로 DB를 열고, 성공한 쓰기만 원격에 반영한다 (db_ssot_guide.md §6.1).
+
+        - "원격에 아직 없음"(최초 설치)과 "원격에 있는데 다운로드 실패"를 path_exists()로
+          구분해서, 후자는 빈 DB로 진행하지 않고 세션을 중단한다(fail-closed).
+        - readonly=True(조회 전용 호출)는 세션이 끝나도 원격에 재업로드하지 않는다 - 예전엔
+          get_netbuy 등 순수 조회 호출도 매번 DB 파일을 통째로 재업로드했다.
+        """
         db_path = self._db_path(year)
-        raw = self.storage_port.get_file(db_path)
-        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
-            if raw:
-                tmp.write(raw)
-            tmp_path = tmp.name
-        conn = sqlite3.connect(tmp_path)
-        conn.executescript(_SCHEMA)
+        exists_remote = self.storage_port.path_exists(db_path)
+
+        tmp_dir = tempfile.mkdtemp(prefix="krx_market_data_")
+        tmp_path = os.path.join(tmp_dir, os.path.basename(db_path))
         try:
-            yield conn
-            conn.commit()
+            if exists_remote:
+                raw = self.storage_port.get_file(db_path)
+                if raw is None:
+                    raise DbSyncError(f"{db_path} 다운로드 실패 - 이번 세션 중단")
+                with open(tmp_path, "wb") as f:
+                    f.write(raw)
+            # exists_remote=False면 최초 설치 - 빈 DB로 시작
+
+            conn = sqlite3.connect(tmp_path)
+            conn.executescript(_SCHEMA)
+            try:
+                yield conn
+                conn.commit()
+            finally:
+                conn.close()
+
+            if not readonly:
+                with open(tmp_path, "rb") as f:
+                    self.storage_port.put_file(db_path, f.read())
         finally:
-            conn.close()
-            with open(tmp_path, "rb") as f:
-                self.storage_port.put_file(db_path, f.read())
-            os.remove(tmp_path)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def upsert_netbuy(self, date_str: str, data_list: List[KrxData]) -> None:
         with self._session(date_str[:4]) as conn:
@@ -112,7 +138,7 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
             )
 
     def get_netbuy(self, market: Market, investor: Investor, date_str: str) -> pd.DataFrame:
-        with self._session(date_str[:4]) as conn:
+        with self._session(date_str[:4], readonly=True) as conn:
             df = pd.read_sql_query(
                 """SELECT rank, stock_code, stock_name, net_buy_amount FROM netbuy
                    WHERE market=? AND investor=? AND date_str=? ORDER BY rank ASC""",
@@ -126,7 +152,7 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
     ) -> Dict[str, pd.DataFrame]:
         """start_date~end_date 범위를 조회합니다. 범위는 같은 연도 안에 있어야 합니다
         (마스터 리포트의 월별 조회처럼 연도를 넘지 않는 호출만 지원)."""
-        with self._session(start_date[:4]) as conn:
+        with self._session(start_date[:4], readonly=True) as conn:
             df = pd.read_sql_query(
                 """SELECT date_str, rank, stock_code, stock_name, net_buy_amount FROM netbuy
                    WHERE market=? AND investor=? AND date_str BETWEEN ? AND ?
@@ -152,7 +178,7 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
     def _max_date_before(
         self, market: Market, investor: Investor, year: str, before_date: str
     ) -> Optional[str]:
-        with self._session(year) as conn:
+        with self._session(year, readonly=True) as conn:
             row = conn.execute(
                 """SELECT MAX(date_str) FROM netbuy
                    WHERE market=? AND investor=? AND date_str<?""",
@@ -175,7 +201,7 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
     def _recent_dates_before(
         self, market: Market, investor: Investor, year: str, before_date: str, limit: int
     ) -> List[str]:
-        with self._session(year) as conn:
+        with self._session(year, readonly=True) as conn:
             rows = conn.execute(
                 """SELECT DISTINCT date_str FROM netbuy
                    WHERE market=? AND investor=? AND date_str<?
@@ -187,7 +213,7 @@ class SqliteMarketDataAdapter(MarketDataStorePort):
     def get_price_info(self, stock_codes: List[str], date_str: str) -> Dict[str, StockPriceInfo]:
         if not stock_codes:
             return {}
-        with self._session(date_str[:4]) as conn:
+        with self._session(date_str[:4], readonly=True) as conn:
             placeholders = ",".join("?" * len(stock_codes))
             rows = conn.execute(
                 f"""SELECT stock_code, close_price, high_52w, all_time_high FROM price_info

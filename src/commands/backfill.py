@@ -10,7 +10,7 @@ from commands.composition import build_routine_service, resolve_drive_storage
 from core.ports.market_data_store_port import MarketDataStorePort
 from core.services.collection_status import is_date_missing
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive, sync_recent_changes_to_drive
 
 # 백필 시 날짜 사이에 두는 지연 시간(초). 단기간에 여러 영업일을 연속으로 웹 수집할 때
 # KRX 서버에 몰아치는 요청으로 인한 차단 위험을 완화하기 위함.
@@ -72,7 +72,15 @@ def backfill(
         logger.info("[CLI:Backfill] Running in Dry-run Mode (No files will be written)")
 
     drive_storage = resolve_drive_storage(drive, dry_run)
+    if drive_storage:
+        # 처리 시작 전에 Drive의 DB를 로컬로 먼저 받아온다 - crawl과 동일한 이유
+        # (db_ssot_guide.md §6). 대상 범위의 모든 연도 + 경계 조회용 전년도.
+        years = {y for y in range(start_date.year - 1, end_date.year + 1)}
+        sync_db_years_from_drive(years, drive_storage, local_storage)
 
+    # drive_storage는 주입하지 않는다 - 이 커맨드는 날짜마다 execute()를 반복 호출하므로
+    # DailyRoutineService가 매번 자동 동기화하면 안 되고, 배치 전체가 끝난 뒤 이 함수가
+    # 직접 한 번만 동기화한다(아래).
     routine_service = build_routine_service(
         source_storage=local_storage,
         save_storages=[local_storage],
@@ -96,8 +104,11 @@ def backfill(
             logger.info(f"[Backfill] {ds} 처리 중...")
             # 기간 백필은 이미 명시적 날짜 범위를 순회하므로, execute()의 자동 백필
             # (실행일 이전 최근 영업일 스윕)은 끄고 해당 날짜만 처리한다.
-            routine_service.execute(date_str=ds, force=force, auto_backfill=False)
-            success_count += 1
+            result = routine_service.execute(date_str=ds, force=force, auto_backfill=False)
+            if result.success:
+                success_count += 1
+            else:
+                fail_count += 1
         except Exception as e:
             logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}", exc_info=True)
             fail_count += 1
@@ -111,6 +122,15 @@ def backfill(
     logger.info(f"[Backfill] 대상: {target_dates}")
 
     # Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
+    drive_sync_failed = 0
     if drive_storage:
         logger.info("[CLI:Backfill] Google Drive 동기화 시작")
-        sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+        _, drive_sync_failed = sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+
+    if success_count == 0:
+        raise typer.Exit(code=1)
+    if drive_sync_failed > 0:
+        # 로컬은 항상 불신의 대상이라(db_ssot_guide.md §6.1) 다음 실행이 Drive를 무조건
+        # 다시 받아 로컬을 덮어쓴다 - 지금 업로드 안 된 로컬 변경분은 그때 사라진다.
+        logger.error("[CLI:Backfill] [Critical] Drive 업로드 실패 - 다음 실행 전에 재시도 필요")
+        raise typer.Exit(code=1)

@@ -31,9 +31,10 @@ def test_only_uploads_files_modified_after_since():
         _write(base, "2026년/관심종목/new.csv", since + datetime.timedelta(hours=1))
 
         drive = FakeStorageAdapter()
-        uploaded = sync_recent_changes_to_drive(base, since, drive)
+        uploaded, failed = sync_recent_changes_to_drive(base, since, drive)
 
         assert uploaded == 1
+        assert failed == 0
         assert drive.get_file("2026년/관심종목/new.csv") is not None
         assert drive.get_file("2026년/관심종목/old.csv") is None
 
@@ -48,13 +49,33 @@ def test_excludes_logs_template_and_backup_dirs():
         _write(base, "market_data_2026.db", after)
 
         drive = FakeStorageAdapter()
-        uploaded = sync_recent_changes_to_drive(base, since, drive)
+        uploaded, failed = sync_recent_changes_to_drive(base, since, drive)
 
         assert uploaded == 1
+        assert failed == 0
         assert drive.get_file("market_data_2026.db") is not None
         assert drive.get_file("logs/app.log") is None
         assert drive.get_file("template/template.xlsx") is None
         assert drive.get_file("_backup_pre_ssot/old.xlsx") is None
+
+
+def test_upload_failure_is_reported_not_swallowed():
+    """업로드 실패는 조용히 넘기지 않고 failed 카운트로 드러나야 한다 - 로컬은 항상
+    불신의 대상이라(sync_db_years_from_drive가 다음 실행에서 무조건 덮어쓰므로),
+    업로드 실패를 놓치면 그 로컬 변경분이 영영 사라진다."""
+
+    class FailingUploadStorage(FakeStorageAdapter):
+        def put_file(self, path, data) -> bool:
+            return False
+
+    with tempfile.TemporaryDirectory() as base:
+        since = datetime.datetime(2026, 8, 4, 12, 0, 0)
+        _write(base, "market_data_2026.db", since + datetime.timedelta(hours=1))
+
+        uploaded, failed = sync_recent_changes_to_drive(base, since, FailingUploadStorage())
+
+        assert uploaded == 0
+        assert failed == 1
 
 
 def test_sync_db_years_from_drive_downloads_existing_years():

@@ -6,7 +6,7 @@ from core.logger import logger
 import config
 from commands.composition import build_routine_service, resolve_drive_storage
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive, sync_recent_changes_to_drive
 
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
@@ -54,6 +54,12 @@ def crawl(
     drive_storage = resolve_drive_storage(drive, dry_run)
     if not drive:
         logger.info("--- [CLI] Storage Mode: Local Only ---")
+    else:
+        # 처리 시작 전에 Drive의 DB를 로컬로 먼저 받아온다 - 로컬 output/이 유실됐어도
+        # 자동으로 복구되게 함(db_ssot_guide.md §6). 연도 경계 조회(get_previous_trading_date
+        # 등)를 위해 전년도 파일도 같이 받는다.
+        target_year = int(target_date[:4])
+        sync_db_years_from_drive({target_year, target_year - 1}, drive_storage, local_storage)
 
     routine_service = build_routine_service(
         source_storage=local_storage,

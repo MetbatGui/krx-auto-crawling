@@ -10,7 +10,7 @@ from commands.composition import build_routine_service, resolve_drive_storage
 from core.ports.market_data_store_port import MarketDataStorePort
 from core.services.collection_status import is_date_missing
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive, sync_recent_changes_to_drive
 
 # 백필 시 날짜 사이에 두는 지연 시간(초). 단기간에 여러 영업일을 연속으로 웹 수집할 때
 # KRX 서버에 몰아치는 요청으로 인한 차단 위험을 완화하기 위함.
@@ -72,6 +72,11 @@ def backfill(
         logger.info("[CLI:Backfill] Running in Dry-run Mode (No files will be written)")
 
     drive_storage = resolve_drive_storage(drive, dry_run)
+    if drive_storage:
+        # 처리 시작 전에 Drive의 DB를 로컬로 먼저 받아온다 - crawl과 동일한 이유
+        # (db_ssot_guide.md §6). 대상 범위의 모든 연도 + 경계 조회용 전년도.
+        years = {y for y in range(start_date.year - 1, end_date.year + 1)}
+        sync_db_years_from_drive(years, drive_storage, local_storage)
 
     routine_service = build_routine_service(
         source_storage=local_storage,

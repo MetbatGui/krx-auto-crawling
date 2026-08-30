@@ -2,8 +2,17 @@ import datetime
 import os
 import tempfile
 
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive, sync_recent_changes_to_drive
 from tests.fakes.fake_storage_adapter import FakeStorageAdapter
+
+
+class BrokenDownloadStorage(FakeStorageAdapter):
+    """원격에 파일은 있지만(path_exists=True) get_file이 실패(None)하는 상황을 모사."""
+
+    def get_file(self, path: str):
+        if path in self.files:
+            return None
+        return super().get_file(path)
 
 
 def _write(base, rel_path, mtime: datetime.datetime):
@@ -46,3 +55,26 @@ def test_excludes_logs_template_and_backup_dirs():
         assert drive.get_file("logs/app.log") is None
         assert drive.get_file("template/template.xlsx") is None
         assert drive.get_file("_backup_pre_ssot/old.xlsx") is None
+
+
+def test_sync_db_years_from_drive_downloads_existing_years():
+    drive = FakeStorageAdapter()
+    drive.files["market_data_2025.db"] = b"remote-2025-bytes"
+    local = FakeStorageAdapter()
+
+    sync_db_years_from_drive({2025, 2026}, drive, local)
+
+    assert local.get_file("market_data_2025.db") == b"remote-2025-bytes"
+    assert local.get_file("market_data_2026.db") is None  # 원격에 없음 - 정상
+
+
+def test_sync_db_years_from_drive_keeps_local_copy_on_download_failure():
+    drive = BrokenDownloadStorage()
+    drive.files["market_data_2025.db"] = b"remote-bytes-unreachable"
+    local = FakeStorageAdapter()
+    local.files["market_data_2025.db"] = b"existing-local-copy"
+
+    sync_db_years_from_drive({2025}, drive, local)
+
+    # 다운로드 실패해도 기존 로컬 사본이 그대로 유지돼야 한다 (fail-open, 로컬 폴백)
+    assert local.get_file("market_data_2025.db") == b"existing-local-copy"

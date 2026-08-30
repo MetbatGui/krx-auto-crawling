@@ -1,17 +1,15 @@
 import datetime
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 from core.domain.models import KrxData
 from core.services.collection_status import is_date_missing
 from core.services.krx_fetch_service import KrxFetchService
 from core.services.master_report_service import MasterReportService
 from core.services.ranking_analysis_service import RankingAnalysisService
-from core.ports.storage_port import StoragePort
 from core.ports.watchlist_port import WatchlistPort
 from core.ports.market_data_store_port import MarketDataStorePort
 from core.ports.price_data_port import PriceDataPort
 from core.logger import logger
-from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 
 # 자동 백필이 되돌아볼 최근 영업일 수 (주말은 스킵). 연휴 등으로 크론이 며칠 못 돈
 # 경우를 자동으로 따라잡기 위함 - 명시적 범위 지정 백필(backfill.py)과는 별개.
@@ -25,7 +23,7 @@ class RoutineResult:
     Attributes:
         dates_processed (List[str]): 이번 실행에서 실제로 수집·빌드된 날짜 목록.
         success (bool): 데이터 확보에 성공해 리포트 빌드까지 마쳤는지 여부.
-        drive_synced_files (int): Drive로 업로드된 파일 수 (drive_storage 미설정 시 0).
+        drive_synced_files (int): Drive로 업로드된 파일 수 (sync_to_drive 미설정 시 0).
     """
     dates_processed: List[str] = field(default_factory=list)
     success: bool = False
@@ -52,8 +50,7 @@ class DailyRoutineService:
         watchlist_port: WatchlistPort,
         market_data_store: MarketDataStorePort,
         price_port: Optional[PriceDataPort] = None,
-        drive_storage: Optional[StoragePort] = None,
-        base_path: Optional[str] = None,
+        sync_to_drive: Optional[Callable[[datetime.datetime], int]] = None,
     ):
         """DailyRoutineService 초기화.
 
@@ -65,13 +62,14 @@ class DailyRoutineService:
             market_data_store (MarketDataStorePort): 순매수/가격 데이터 SSOT 저장 포트.
             price_port (Optional[PriceDataPort]): 가격 데이터 조회 포트. 있으면 수집 시점에
                 가격 스냅샷을 함께 저장하여 리포트 재빌드 시에도 값이 바뀌지 않게 합니다.
-            drive_storage (Optional[StoragePort]): 설정돼 있으면 execute() 종료 시 이번
-                실행에서 바뀐 파일을 Drive로 동기화합니다(orchestration_guide.md §1 - 업로드도
-                오케스트레이터가 소유). backfill.py처럼 여러 날짜를 순회하며 execute()를
-                반복 호출하는 곳은 매번 업로드하지 않도록 None으로 두고 호출부가 배치
-                전체가 끝난 뒤 직접 동기화합니다.
-            base_path (Optional[str]): Drive 동기화 대상 로컬 루트 경로. drive_storage와
-                함께 설정해야 합니다.
+            sync_to_drive (Optional[Callable[[datetime.datetime], int]]): 설정돼 있으면
+                execute() 종료 시 이 콜백(since 시각을 받아 업로드된 파일 수를 반환)으로
+                Drive 동기화까지 수행합니다(orchestration_guide.md §1 - 업로드도 오케스트레이터가
+                소유). Drive 업로드 구현(infra.adapters.storage.drive_sync)에 core 계층이
+                직접 의존하지 않도록 컴포지션 루트(commands/composition.py)가 클로저로 감싸
+                주입합니다. backfill.py처럼 여러 날짜를 순회하며 execute()를 반복 호출하는
+                곳은 매번 업로드하지 않도록 None으로 두고 호출부가 배치 전체가 끝난 뒤 직접
+                동기화합니다.
         """
         self.fetch_service = fetch_service
         self.master_port = master_port
@@ -79,8 +77,7 @@ class DailyRoutineService:
         self.watchlist_port = watchlist_port
         self.market_data_store = market_data_store
         self.price_port = price_port
-        self.drive_storage = drive_storage
-        self.base_path = base_path
+        self.sync_to_drive = sync_to_drive
 
     def execute(self, date_str: Optional[str] = None, force: bool = False, auto_backfill: bool = True) -> RoutineResult:
         """전체 일일 루틴을 실행합니다.
@@ -125,9 +122,9 @@ class DailyRoutineService:
         logger.info("[DailyRoutineService] 모든 루틴이 완료되었습니다.")
 
         synced = 0
-        if self.drive_storage and self.base_path:
+        if self.sync_to_drive:
             logger.info("[DailyRoutineService] Google Drive 동기화 시작")
-            synced = sync_recent_changes_to_drive(self.base_path, run_started_at, self.drive_storage)
+            synced = self.sync_to_drive(run_started_at)
 
         return RoutineResult(dates_processed=sorted(fetched.keys()), success=True, drive_synced_files=synced)
 

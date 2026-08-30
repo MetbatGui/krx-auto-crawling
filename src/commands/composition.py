@@ -26,6 +26,7 @@ from infra.adapters.market_data_store_price_view import MarketDataStorePriceView
 from infra.adapters.native_krx_adapter import NativeKrxAdapter
 from infra.adapters.naver_price_adapter import NaverPriceDataAdapter
 from infra.adapters.ranking_excel_adapter import RankingExcelAdapter
+from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
 from infra.adapters.storage.google_drive_adapter import GoogleDriveAdapter
 from infra.adapters.watchlist_file_adapter import WatchlistFileAdapter
 
@@ -69,7 +70,17 @@ def build_routine_service(
     drive_storage: Optional[StoragePort] = None,
     base_path: Optional[str] = None,
 ) -> DailyRoutineService:
-    """crawl/backfill이 공통으로 쓰는 어댑터/서비스 그래프를 조립합니다."""
+    """crawl/backfill이 공통으로 쓰는 어댑터/서비스 그래프를 조립합니다.
+
+    drive_storage/base_path가 둘 다 주어지면 DailyRoutineService.execute()가 종료 시점에
+    직접 Drive 동기화까지 하도록 클로저(sync_to_drive)로 감싸 주입한다 - infra 구현체를
+    core 계층에 직접 노출하지 않기 위함(core/ 어디에도 infra import가 없는 게 이 프로젝트의
+    기존 관례).
+    """
+    sync_to_drive = None
+    if drive_storage and base_path:
+        def sync_to_drive(since):
+            return sync_recent_changes_to_drive(base_path, since, drive_storage)
     unified_krx_adapter = NativeKrxAdapter()
 
     watchlist_adapter = WatchlistFileAdapter(storages=save_storages)
@@ -118,6 +129,5 @@ def build_routine_service(
         watchlist_port=watchlist_adapter,
         market_data_store=market_data_store,
         price_port=naver_price_adapter,
-        drive_storage=drive_storage,
-        base_path=base_path,
+        sync_to_drive=sync_to_drive,
     )

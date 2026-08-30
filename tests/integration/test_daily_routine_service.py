@@ -359,11 +359,16 @@ def test_execute_syncs_to_drive_when_drive_storage_injected(
 
     # FakeStorageAdapter는 실제 파일시스템이 아니라 mtime 개념이 없으므로 sync_recent_changes_to_drive를
     # 직접 검증하지 않는다 - 대신 base_path에 존재하는 실제 임시 디렉토리로 이 회귀만 별도 확인한다.
+    # composition.py가 실제로 하는 것과 동일하게 sync_to_drive를 클로저로 감싸 주입한다.
     import tempfile, os
+    from infra.adapters.storage.drive_sync import sync_recent_changes_to_drive
     with tempfile.TemporaryDirectory() as tmp_base:
         os.makedirs(os.path.join(tmp_base, "logs"), exist_ok=True)
         with open(os.path.join(tmp_base, "watchlist.csv"), "w") as f:
             f.write("dummy")
+
+        def sync_to_drive(since):
+            return sync_recent_changes_to_drive(tmp_base, since, drive_storage)
 
         service = DailyRoutineService(
             fetch_service=fetch_service,
@@ -371,8 +376,7 @@ def test_execute_syncs_to_drive_when_drive_storage_injected(
             ranking_port=ranking_service,
             watchlist_port=watchlist_adapter,
             market_data_store=fake_market_data_store,
-            drive_storage=drive_storage,
-            base_path=tmp_base,
+            sync_to_drive=sync_to_drive,
         )
 
         result = service.execute(date_str="20250107", auto_backfill=False)

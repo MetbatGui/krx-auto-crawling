@@ -78,6 +78,9 @@ def backfill(
         years = {y for y in range(start_date.year - 1, end_date.year + 1)}
         sync_db_years_from_drive(years, drive_storage, local_storage)
 
+    # drive_storage는 주입하지 않는다 - 이 커맨드는 날짜마다 execute()를 반복 호출하므로
+    # DailyRoutineService가 매번 자동 동기화하면 안 되고, 배치 전체가 끝난 뒤 이 함수가
+    # 직접 한 번만 동기화한다(아래).
     routine_service = build_routine_service(
         source_storage=local_storage,
         save_storages=[local_storage],
@@ -101,8 +104,11 @@ def backfill(
             logger.info(f"[Backfill] {ds} 처리 중...")
             # 기간 백필은 이미 명시적 날짜 범위를 순회하므로, execute()의 자동 백필
             # (실행일 이전 최근 영업일 스윕)은 끄고 해당 날짜만 처리한다.
-            routine_service.execute(date_str=ds, force=force, auto_backfill=False)
-            success_count += 1
+            result = routine_service.execute(date_str=ds, force=force, auto_backfill=False)
+            if result.success:
+                success_count += 1
+            else:
+                fail_count += 1
         except Exception as e:
             logger.error(f"[Backfill] [Error] {ds} 처리 중 치명적 오류: {e}", exc_info=True)
             fail_count += 1
@@ -119,3 +125,6 @@ def backfill(
     if drive_storage:
         logger.info("[CLI:Backfill] Google Drive 동기화 시작")
         sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+
+    if success_count == 0:
+        raise typer.Exit(code=1)

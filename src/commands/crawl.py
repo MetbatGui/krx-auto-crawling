@@ -6,7 +6,7 @@ from core.logger import logger
 import config
 from commands.composition import build_routine_service, resolve_drive_storage
 from infra.adapters.storage import LocalStorageAdapter
-from infra.adapters.storage.drive_sync import sync_db_years_from_drive, sync_recent_changes_to_drive
+from infra.adapters.storage.drive_sync import sync_db_years_from_drive
 
 def crawl(
     date: str = typer.Argument(None, help="대상 날짜 (YYYYMMDD 형식, 기본값: 오늘)"),
@@ -61,24 +61,29 @@ def crawl(
         target_year = int(target_date[:4])
         sync_db_years_from_drive({target_year, target_year - 1}, drive_storage, local_storage)
 
+    # 업로드까지 오케스트레이터(DailyRoutineService)가 소유하도록 drive_storage를 주입한다
+    # (orchestration_guide.md §1) - CLI는 조립과 호출만 담당.
     routine_service = build_routine_service(
         source_storage=local_storage,
         save_storages=[local_storage],
         use_raw=use_raw,
-        dry_run=dry_run
+        dry_run=dry_run,
+        drive_storage=drive_storage,
+        base_path=config.BASE_OUTPUT_PATH,
     )
 
-    run_started_at = datetime.datetime.now() - datetime.timedelta(seconds=2)
     try:
-        routine_service.execute(date_str=target_date, force=force)
+        result = routine_service.execute(date_str=target_date, force=force)
     except Exception as e:
         logger.error(f"[CLI] [Critical] Critical Error during execution: {e}")
         raise typer.Exit(code=1)
 
-    # Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
-    if drive_storage:
-        logger.info("--- [CLI] Google Drive 동기화 시작 ---")
-        sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+    logger.info(
+        f"--- [CLI] 완료: {len(result.dates_processed)}개 날짜 처리, "
+        f"Drive 동기화 {result.drive_synced_files}개 파일 ---"
+    )
+    if not result.success:
+        raise typer.Exit(code=1)
 
 if __name__ == "__main__":
     typer.run(crawl)

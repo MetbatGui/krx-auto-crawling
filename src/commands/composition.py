@@ -65,7 +65,9 @@ def build_routine_service(
     source_storage: StoragePort,
     save_storages: List[StoragePort],
     use_raw: bool,
-    dry_run: bool
+    dry_run: bool,
+    drive_storage: Optional[StoragePort] = None,
+    base_path: Optional[str] = None,
 ) -> DailyRoutineService:
     """crawl/backfill이 공통으로 쓰는 어댑터/서비스 그래프를 조립합니다."""
     unified_krx_adapter = NativeKrxAdapter()
@@ -115,5 +117,7 @@ def build_routine_service(
         ranking_port=ranking_service,
         watchlist_port=watchlist_adapter,
         market_data_store=market_data_store,
-        price_port=naver_price_adapter
+        price_port=naver_price_adapter,
+        drive_storage=drive_storage,
+        base_path=base_path,
     )

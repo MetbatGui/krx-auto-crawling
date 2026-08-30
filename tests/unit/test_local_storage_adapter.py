@@ -50,6 +50,36 @@ def test_local_storage_put_and_get_file(tmp_path):
     loaded_data = adapter.get_file(file_path)
     assert loaded_data == data
 
+def test_local_storage_put_file_leaves_no_tmp_file_behind(tmp_path):
+    """put_file()이 원자적 쓰기(.tmp + os.replace) 후 임시 파일을 남기지 않는지 검증"""
+    adapter = LocalStorageAdapter(base_path=str(tmp_path))
+    file_path = "binary.dat"
+
+    adapter.put_file(file_path, b"data")
+
+    full_path = tmp_path / file_path
+    tmp_leftover = full_path.with_suffix(full_path.suffix + ".tmp")
+    assert full_path.exists()
+    assert not tmp_leftover.exists()
+
+
+def test_local_storage_put_file_overwrite_preserves_old_content_on_failure(tmp_path, monkeypatch):
+    """쓰기 도중 실패해도 기존 파일이 손상되지 않아야 한다(원자적 교체)."""
+    adapter = LocalStorageAdapter(base_path=str(tmp_path))
+    file_path = "binary.dat"
+    adapter.put_file(file_path, b"original")
+
+    def broken_replace(*args, **kwargs):
+        raise OSError("simulated failure")
+
+    monkeypatch.setattr("src.infra.adapters.storage.local_storage_adapter.os.replace", broken_replace)
+
+    ok = adapter.put_file(file_path, b"new-content")
+
+    assert ok is False
+    assert adapter.get_file(file_path) == b"original"
+
+
 def test_local_storage_ensure_directory(tmp_path):
     """디렉토리 생성 검증"""
     # Given

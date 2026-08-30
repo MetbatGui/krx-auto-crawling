@@ -191,9 +191,13 @@ class LocalStorageAdapter(StoragePort):
         try:
             full_path = self.base_path / path
             self.ensure_directory(str(full_path.parent.relative_to(self.base_path)))
-            
-            with open(full_path, 'wb') as f:
+
+            # 쓰기 도중 프로세스가 죽어도 기존 파일이 깨지지 않도록 임시 파일에 먼저 쓰고
+            # os.replace()로 원자적 교체 (db_ssot_guide.md §7)
+            tmp_path = full_path.with_suffix(full_path.suffix + ".tmp")
+            with open(tmp_path, 'wb') as f:
                 f.write(data)
+            os.replace(tmp_path, full_path)
             logger.info(f"[LocalStorage] 파일 저장 성공: {path}")
             return True
         except Exception as e:

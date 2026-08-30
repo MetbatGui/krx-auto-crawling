@@ -122,9 +122,15 @@ def backfill(
     logger.info(f"[Backfill] 대상: {target_dates}")
 
     # Drive 동기화 (이번 실행에서 바뀐 파일 + DB만 마지막에 한 번 업로드)
+    drive_sync_failed = 0
     if drive_storage:
         logger.info("[CLI:Backfill] Google Drive 동기화 시작")
-        sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
+        _, drive_sync_failed = sync_recent_changes_to_drive(config.BASE_OUTPUT_PATH, run_started_at, drive_storage)
 
     if success_count == 0:
+        raise typer.Exit(code=1)
+    if drive_sync_failed > 0:
+        # 로컬은 항상 불신의 대상이라(db_ssot_guide.md §6.1) 다음 실행이 Drive를 무조건
+        # 다시 받아 로컬을 덮어쓴다 - 지금 업로드 안 된 로컬 변경분은 그때 사라진다.
+        logger.error("[CLI:Backfill] [Critical] Drive 업로드 실패 - 다음 실행 전에 재시도 필요")
         raise typer.Exit(code=1)

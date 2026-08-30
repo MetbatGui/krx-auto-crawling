@@ -80,9 +80,15 @@ def crawl(
 
     logger.info(
         f"--- [CLI] 완료: {len(result.dates_processed)}개 날짜 처리, "
-        f"Drive 동기화 {result.drive_synced_files}개 파일 ---"
+        f"Drive 동기화 {result.drive_synced_files}개 파일 (실패 {result.drive_sync_failed}개) ---"
     )
     if not result.success:
+        raise typer.Exit(code=1)
+    if result.drive_sync_failed > 0:
+        # 로컬은 항상 불신의 대상이라(db_ssot_guide.md §6.1) 다음 실행이 Drive를 무조건
+        # 다시 받아 로컬을 덮어쓴다 - 지금 업로드 안 된 로컬 변경분은 그때 사라진다.
+        # 조용히 넘기지 않고 exit 1로 사람이 즉시 알아채게 한다.
+        logger.error("[CLI] [Critical] Drive 업로드 실패 - 다음 실행 전에 재시도 필요")
         raise typer.Exit(code=1)
 
 if __name__ == "__main__":

@@ -24,10 +24,14 @@ class RoutineResult:
         dates_processed (List[str]): 이번 실행에서 실제로 수집·빌드된 날짜 목록.
         success (bool): 데이터 확보에 성공해 리포트 빌드까지 마쳤는지 여부.
         drive_synced_files (int): Drive로 업로드된 파일 수 (sync_to_drive 미설정 시 0).
+        drive_sync_failed (int): Drive 업로드에 실패한 파일 수. 로컬은 항상 불신의
+            대상이라(다음 실행이 Drive를 무조건 다시 받아 덮어씀) 0보다 크면 호출부가
+            반드시 실패로 취급해야 한다 - 안 그러면 이 로컬 변경분은 다음 실행에서 사라진다.
     """
     dates_processed: List[str] = field(default_factory=list)
     success: bool = False
     drive_synced_files: int = 0
+    drive_sync_failed: int = 0
 
 
 class DailyRoutineService:
@@ -50,7 +54,7 @@ class DailyRoutineService:
         watchlist_port: WatchlistPort,
         market_data_store: MarketDataStorePort,
         price_port: Optional[PriceDataPort] = None,
-        sync_to_drive: Optional[Callable[[datetime.datetime], int]] = None,
+        sync_to_drive: Optional[Callable[[datetime.datetime], tuple]] = None,
     ):
         """DailyRoutineService 초기화.
 
@@ -62,9 +66,9 @@ class DailyRoutineService:
             market_data_store (MarketDataStorePort): 순매수/가격 데이터 SSOT 저장 포트.
             price_port (Optional[PriceDataPort]): 가격 데이터 조회 포트. 있으면 수집 시점에
                 가격 스냅샷을 함께 저장하여 리포트 재빌드 시에도 값이 바뀌지 않게 합니다.
-            sync_to_drive (Optional[Callable[[datetime.datetime], int]]): 설정돼 있으면
-                execute() 종료 시 이 콜백(since 시각을 받아 업로드된 파일 수를 반환)으로
-                Drive 동기화까지 수행합니다(orchestration_guide.md §1 - 업로드도 오케스트레이터가
+            sync_to_drive (Optional[Callable[[datetime.datetime], tuple]]): 설정돼 있으면
+                execute() 종료 시 이 콜백(since 시각을 받아 (업로드 성공 수, 실패 수)를
+                반환)으로 Drive 동기화까지 수행합니다(orchestration_guide.md §1 - 업로드도 오케스트레이터가
                 소유). Drive 업로드 구현(infra.adapters.storage.drive_sync)에 core 계층이
                 직접 의존하지 않도록 컴포지션 루트(commands/composition.py)가 클로저로 감싸
                 주입합니다. backfill.py처럼 여러 날짜를 순회하며 execute()를 반복 호출하는
@@ -121,12 +125,17 @@ class DailyRoutineService:
 
         logger.info("[DailyRoutineService] 모든 루틴이 완료되었습니다.")
 
-        synced = 0
+        synced, sync_failed = 0, 0
         if self.sync_to_drive:
             logger.info("[DailyRoutineService] Google Drive 동기화 시작")
-            synced = self.sync_to_drive(run_started_at)
+            synced, sync_failed = self.sync_to_drive(run_started_at)
 
-        return RoutineResult(dates_processed=sorted(fetched.keys()), success=True, drive_synced_files=synced)
+        return RoutineResult(
+            dates_processed=sorted(fetched.keys()),
+            success=True,
+            drive_synced_files=synced,
+            drive_sync_failed=sync_failed,
+        )
 
     def _detect_recent_gaps(self, before_date_str: str) -> List[str]:
         """before_date_str 이전 최근 영업일 중 DB에 없는 날짜를 오래된 순으로 반환합니다."""

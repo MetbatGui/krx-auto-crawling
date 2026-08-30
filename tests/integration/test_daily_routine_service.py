@@ -382,4 +382,16 @@ def test_execute_syncs_to_drive_when_drive_storage_injected(
         result = service.execute(date_str="20250107", auto_backfill=False)
 
         assert result.drive_synced_files == 1
+        assert result.drive_sync_failed == 0
         assert drive_storage.get_file("watchlist.csv") == b"dummy"
+
+
+def test_execute_reports_drive_sync_failures_in_result(daily_routine_service):
+    """sync_to_drive 콜백이 실패를 보고하면 RoutineResult에 그대로 드러나야 한다 -
+    호출부(CLI)가 이걸로 exit code를 결정해 업로드 실패를 조용히 넘기지 않게 한다."""
+    daily_routine_service.sync_to_drive = lambda since: (0, 3)  # 3건 업로드 실패 모사
+
+    result = daily_routine_service.execute(date_str="20250107", auto_backfill=False)
+
+    assert result.success is True  # 데이터 수집/빌드 자체는 성공
+    assert result.drive_sync_failed == 3

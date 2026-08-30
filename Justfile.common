@@ -52,6 +52,9 @@ docker-healthcheck:
     {{docker_compose}} -f docker/docker-compose.yml run --rm netbuy healthcheck
 
 
+# docker-build -> docker-deploy -> release를 순서대로 한 번에 실행
+ship: docker-build docker-deploy release
+
 setup-release:
     git checkout main
     git remote add employers-netbuy https://github.com/guruta71/krx-netbuy-crawling.git

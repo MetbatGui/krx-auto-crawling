@@ -78,16 +78,3 @@ def test_sync_db_years_from_drive_keeps_local_copy_on_download_failure():
 
     # 다운로드 실패해도 기존 로컬 사본이 그대로 유지돼야 한다 (fail-open, 로컬 폴백)
     assert local.get_file("market_data_2025.db") == b"existing-local-copy"
-
-
-def test_sync_db_years_from_drive_never_overwrites_existing_local_file():
-    """로컬에 이미 파일이 있으면 Drive가 다른(더 오래된) 내용을 갖고 있어도 절대 덮어쓰지
-    않아야 한다 - 직전 실행이 로컬 저장은 성공하고 업로드만 실패했을 수 있으므로."""
-    drive = FakeStorageAdapter()
-    drive.files["market_data_2025.db"] = b"stale-remote-bytes"
-    local = FakeStorageAdapter()
-    local.files["market_data_2025.db"] = b"newer-unsynced-local-bytes"
-
-    sync_db_years_from_drive({2025}, drive, local)
-
-    assert local.get_file("market_data_2025.db") == b"newer-unsynced-local-bytes"

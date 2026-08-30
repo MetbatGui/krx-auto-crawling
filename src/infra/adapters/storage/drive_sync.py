@@ -4,18 +4,14 @@ DB/리포트 조회·저장을 매번 Drive와 왕복하면 느리므로, 처리
 쓰고(source_storage=target_storages=local) 실행이 끝난 뒤 mtime을 기준으로 이번
 실행에서 바뀐 파일만 Drive에 업로드한다.
 
-`sync_db_years_from_drive()`는 그 반대 방향 - 처리를 시작하기 전에, 로컬에 아직
-없는 연도의 DB 파일만 Drive에서 미리 받아온다. 이게 없으면 로컬 output/이 디스크
-장애나 재배포로 유실됐을 때 자동 복구 경로가 없다(db_ssot_guide.md §6) - Drive엔
-데이터가 있어도 아무 코드도 그걸 다시 받아오지 않기 때문.
-
-**로컬에 파일이 이미 있으면 절대 덮어쓰지 않는다** - "Drive와 매번 동기화"가
-아니라 "로컬 유실 시에만 복구"가 목적이다. 만약 매번 무조건 다시 받으면, 직전
-실행이 로컬 저장은 성공했는데 Drive 업로드만 실패한 경우(네트워크 순단 등) 이번
-실행이 Drive의 더 오래된 사본으로 그 로컬 변경분을 그대로 덮어써 지워버리는
-사고가 난다 - 로컬이 항상 이번 실행의 유일한 작업 사본이므로 로컬보다 Drive를
-더 신뢰할 근거가 없다. 다운로드 실패도 마찬가지로 치명적이지 않다 - 로컬에
-파일이 없었던 것과 동일하게 빈 DB로 시작하면 그만이다.
+`sync_db_years_from_drive()`는 그 반대 방향 - 처리를 시작하기 전에 Drive의 DB
+파일을 로컬로 미리 받아온다. 이게 없으면 로컬 output/이 디스크 장애나 재배포로
+유실됐을 때 자동 복구 경로가 없다(db_ssot_guide.md §6) - Drive엔 데이터가 있어도
+아무 코드도 그걸 다시 받아오지 않기 때문. 로컬은 여전히 실행 중 계속 신뢰하는
+작업 사본이라(§6.1의 "매 세션마다 통째로 새로 받는" 모델과 달리), 다운로드 실패는
+치명적이지 않다 - 그냥 기존 로컬 사본으로 계속 진행하면 되므로 세션을 중단할 필요가
+없다(fail-open으로 안전함, 빈 DB로 시작하는 게 아니라 이미 있는 로컬로 폴백하는
+것이기 때문).
 """
 
 import datetime
@@ -31,29 +27,25 @@ _EXCLUDED_DIRS = {"logs", "template", "_backup_pre_ssot"}
 def sync_db_years_from_drive(
     years: set, drive_storage: StoragePort, local_storage: StoragePort, db_path_prefix: str = "market_data"
 ) -> None:
-    """로컬에 없는 연도의 DB 파일만 Drive에서 실행 전에 미리 받아온다 (재해복구 전용).
+    """Drive에 있는 연도별 DB 파일을 실행 전에 로컬로 미리 받아온다.
 
-    로컬에 이미 파일이 있으면 손대지 않는다 - 직전 실행이 로컬 저장은 성공하고 Drive
-    업로드만 실패했을 수 있는데, 그 상태에서 Drive의 더 오래된 사본으로 덮어쓰면 아직
-    업로드 안 된 로컬 변경분이 사라진다. 원격에 파일이 아직 없으면(최초 백필 전) 정상이므로
-    건너뛴다. 원격에 파일은 있는데 다운로드가 실패하면 경고만 남기고 넘어간다 - 로컬에
-    파일이 없었던 상태 그대로이므로(빈 DB로 시작) 치명적이지 않다.
+    원격에 파일이 아직 없으면(최초 백필 전) 정상이므로 건너뛴다. 원격에 파일은 있는데
+    다운로드가 실패하면 경고만 남기고 기존 로컬 사본으로 계속 진행한다 - 로컬이 이미
+    이번 실행의 유일한 작업 사본이므로, 다운로드를 안 하는 것과 동일한 안전한 폴백이다.
     """
     for year in years:
         filename = f"{db_path_prefix}_{year}.db"
-        if local_storage.path_exists(filename):
-            continue  # 로컬에 이미 있음 - 더 최신일 수 있으므로 절대 덮어쓰지 않음
         if not drive_storage.path_exists(filename):
-            continue  # 원격에도 아직 없음 - 정상(최초 백필 전)
+            continue  # 원격에 아직 없음 - 정상(최초 백필 전), 로컬 상태 그대로 진행
         data = drive_storage.get_file(filename)
         if data is None:
             logger.warning(
-                f"[DriveSync] {filename} 다운로드 실패 - 로컬 사본 없이 계속 진행합니다"
-                " (빈 DB로 시작)"
+                f"[DriveSync] {filename} 다운로드 실패 - 로컬 사본으로 계속 진행합니다"
+                " (이번 실행에서 Drive 최신 상태 반영 안 됨)"
             )
             continue
         local_storage.put_file(filename, data)
-        logger.info(f"[DriveSync] 다운로드(로컬 유실 복구): {filename}")
+        logger.info(f"[DriveSync] 다운로드: {filename}")
 
 
 def sync_recent_changes_to_drive(

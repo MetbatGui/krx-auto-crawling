@@ -158,13 +158,13 @@ just backfill -s 20260501 -e 20260602 --drive
 ### 5. Docker 환경 빌드 및 실행
 ```bash
 # Docker 이미지 빌드
-just build
+just docker-build
 
 # Docker 컨테이너 상에서 오늘 날짜 크롤링 실행
 just crawl
 
-# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (평일 15:45 KST 자동 실행)
-just cron-up
+# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (평일 15:45 KST 자동 실행, 재빌드는 안 함)
+just docker-deploy
 ```
 
 ---

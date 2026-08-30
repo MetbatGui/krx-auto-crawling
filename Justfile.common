@@ -7,8 +7,9 @@ default:
 
 # --- Docker Commands ---
 
-# Build the Docker image
-build:
+# Build the Docker image (CI가 build -> deploy -> release를 독립 호출할 수 있도록
+# 이름을 표준화함 - handoff_guide.md §2 참고)
+docker-build:
     {{docker_compose}} -f docker/docker-compose.yml build
 
 # Run crawl command in Docker (컨테이너를 --rm으로 지우지 않음 - Docker Desktop에서
@@ -29,9 +30,10 @@ run +args:
 clean:
     {{docker_compose}} -f docker/docker-compose.yml down
 
-# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (스케줄: docker/crontab)
-cron-up:
-    {{docker_compose}} -f docker/docker-compose.yml up -d --build netbuy-cron
+# 컨테이너 내장 cron 서비스를 백그라운드로 기동 (스케줄: docker/crontab).
+# 재빌드는 하지 않음 - docker-build를 먼저 실행할 것.
+docker-deploy:
+    {{docker_compose}} -f docker/docker-compose.yml up -d netbuy-cron
 
 # cron 서비스 로그 팔로우
 cron-logs:
